@@ -59,16 +59,28 @@ function getMessageDatetimeMs(m: ChatMessage): number {
   return 0;
 }
 
-// Helper: Merge and deduplicate messages seamlessly without ghost duplicates or empty bubbles
-function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const validIncoming = incoming.filter(
-    (m) => Boolean(m.content?.trim() || m.image || m.audio)
-  );
-  if (validIncoming.length === 0) return current;
+// Helper: Merge and deduplicate messages seamlessly without ghost duplicates or empty bubbles, strictly respecting clear boundary
+function mergeMessages(
+  current: ChatMessage[],
+  incoming: ChatMessage[],
+  clearedBeforeSeq: number = 0,
+  clearedAtMs: number = 0
+): ChatMessage[] {
+  const isPostClear = (m: ChatMessage) => {
+    if (!Boolean(m.content?.trim() || m.image || m.audio)) return false;
+    const mSeq = Number(m.seq) || 0;
+    const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
+    if (clearedBeforeSeq > 0 && mSeq > 0 && mSeq <= clearedBeforeSeq) return false;
+    if (clearedAtMs > 0 && mTime > 0 && mTime <= clearedAtMs) return false;
+    return true;
+  };
+
+  const validIncoming = incoming.filter(isPostClear);
+  const result = current.filter(isPostClear);
+  if (validIncoming.length === 0) return result;
 
   // Build fast-lookup index map for O(1) lookups
   const map = new Map<string, number>();
-  const result = [...current];
 
   result.forEach((m, idx) => {
     if (m.id) map.set(m.id, idx);
@@ -117,7 +129,7 @@ function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMes
 
   // Consistent, transitive chronological sort by full calendar datetime -> sequence -> ID
   return result
-    .filter((m) => Boolean(m.content?.trim() || m.image || m.audio))
+    .filter(isPostClear)
     .sort((a, b) => {
       const aDt = getMessageDatetimeMs(a);
       const bDt = getMessageDatetimeMs(b);
@@ -190,6 +202,40 @@ export default function ChatPage() {
   const processedEventIdsRef = useRef<Set<string>>(new Set());
   const connectTimeRef = useRef<number>(0);
 
+  // Server-controlled chat clear boundary
+  const clearedBeforeSeqRef = useRef<number>(0);
+  const clearedAtMsRef = useRef<number>(0);
+
+  // Helper to update clear boundary and prune stale messages
+  const updateClearBoundary = useCallback((cSeq: number, cMs: number) => {
+    let changed = false;
+    if (cSeq && cSeq > clearedBeforeSeqRef.current) {
+      clearedBeforeSeqRef.current = cSeq;
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("couple_cleared_seq", String(cSeq));
+      }
+      changed = true;
+    }
+    if (cMs && cMs > clearedAtMsRef.current) {
+      clearedAtMsRef.current = cMs;
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("couple_cleared_at_ms", String(cMs));
+      }
+      changed = true;
+    }
+    if (changed) {
+      setMessages((prev) =>
+        prev.filter((m) => {
+          const mSeq = Number(m.seq) || 0;
+          const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
+          if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return false;
+          if (mTime > 0 && mTime <= clearedAtMsRef.current) return false;
+          return true;
+        })
+      );
+    }
+  }, []);
+
   // Refresh pending items count from IndexedDB
   const refreshPendingCount = useCallback(async () => {
     try {
@@ -231,6 +277,10 @@ export default function ChatPage() {
     const savedToken = localStorage.getItem("couple_token");
     const savedAv = localStorage.getItem("couple_avatar") || "🐻";
     const savedTheme = (localStorage.getItem("couple_theme") as ThemeType) || "rose";
+    const savedClearSeq = Number(localStorage.getItem("couple_cleared_seq") || "0");
+    const savedClearMs = Number(localStorage.getItem("couple_cleared_at_ms") || "0");
+    if (savedClearSeq > 0) clearedBeforeSeqRef.current = savedClearSeq;
+    if (savedClearMs > 0) clearedAtMsRef.current = savedClearMs;
 
     applyThemeStyle(savedTheme);
 
@@ -308,8 +358,18 @@ export default function ChatPage() {
         if (!chatItem?.id) break;
         if (!chatItem.content?.trim() && !chatItem.image && !chatItem.audio) break;
 
+        const mSeq = Number(chatItem.seq) || 0;
+        const mTime = Number(chatItem.time_ms) || getMessageDatetimeMs(chatItem);
+        if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) break;
+        if (mTime > 0 && mTime <= clearedAtMsRef.current) break;
+
         const handleIncoming = (item: ChatMessage) => {
-          setMessages((prev) => mergeMessages(prev, [item]));
+          const itemSeq = Number(item.seq) || 0;
+          const itemTime = Number(item.time_ms) || getMessageDatetimeMs(item);
+          if (itemSeq > 0 && itemSeq <= clearedBeforeSeqRef.current) return;
+          if (itemTime > 0 && itemTime <= clearedAtMsRef.current) return;
+
+          setMessages((prev) => mergeMessages(prev, [item], clearedBeforeSeqRef.current, clearedAtMsRef.current));
           if (item.clientMessageId) {
             removePendingMessage(item.clientMessageId).then(() => refreshPendingCount());
           }
@@ -367,6 +427,11 @@ export default function ChatPage() {
         if (conf.theme && conf.theme !== currentThemeRef.current) {
           applyThemeStyle(conf.theme);
         }
+        const serverClearSeq = Number(conf.cleared_before_seq) || 0;
+        const serverClearMs = Number(conf.cleared_at_ms) || 0;
+        if (serverClearSeq > 0 || serverClearMs > 0) {
+          updateClearBoundary(serverClearSeq, serverClearMs);
+        }
         break;
       }
 
@@ -378,25 +443,38 @@ export default function ChatPage() {
       }
 
       case "chat.cleared": {
+        const cSeq = Number(payload?.cleared_before_seq) || 0;
+        const cMs = Number(payload?.cleared_at_ms) || 0;
+        if (cSeq > 0 || cMs > 0) {
+          updateClearBoundary(cSeq, cMs);
+        }
         setMessages([]);
+        clearPendingMessages().catch(() => {});
+        refreshPendingCount();
         break;
       }
 
       default:
         break;
     }
-  }, [sendAck, applyThemeStyle, calcDays, refreshPendingCount]);
+  }, [sendAck, applyThemeStyle, calcDays, refreshPendingCount, updateClearBoundary]);
 
   // Catch-up Missed Events upon reconnect
   const syncMissedEvents = useCallback(async () => {
     const token = sessionTokenRef.current;
     if (!token) return;
     try {
-      const res = await fetch(`${API_BASE}/api/events?after_seq=${maxEventSeqRef.current}`, {
+      const afterSeq = Math.max(maxEventSeqRef.current, clearedBeforeSeqRef.current);
+      const res = await fetch(`${API_BASE}/api/events?after_seq=${afterSeq}`, {
         headers: getAuthHeaders(token),
       });
       if (res.ok) {
         const data = await res.json();
+        const serverClearSeq = Number(data.cleared_before_seq) || 0;
+        const serverClearMs = Number(data.cleared_at_ms) || 0;
+        if (serverClearSeq > 0 || serverClearMs > 0) {
+          updateClearBoundary(serverClearSeq, serverClearMs);
+        }
         if (data.events && Array.isArray(data.events)) {
           for (const ev of data.events) {
             processEvent(ev, true);
@@ -404,7 +482,7 @@ export default function ChatPage() {
         }
       }
     } catch {}
-  }, [processEvent]);
+  }, [processEvent, updateClearBoundary]);
 
   // Part 1: Reload Chat Messages & Reactions (Runs every 5s at offset 0s)
   const syncMessages = useCallback(async () => {
@@ -417,6 +495,12 @@ export default function ChatPage() {
       const res = await fetch(url, { headers: getAuthHeaders(token) });
       if (res.ok) {
         const data = await res.json();
+        const serverClearSeq = Number(data.cleared_before_seq) || 0;
+        const serverClearMs = Number(data.cleared_at_ms) || 0;
+        if (serverClearSeq > 0 || serverClearMs > 0) {
+          updateClearBoundary(serverClearSeq, serverClearMs);
+        }
+
         let incoming: ChatMessage[] = (data.messages || []).filter(
           (m: ChatMessage) => Boolean(m.content?.trim() || m.image || m.audio)
         );
@@ -427,11 +511,21 @@ export default function ChatPage() {
               sendAck(m.id, "delivered");
             }
           });
-          setMessages((prev) => mergeMessages(prev, incoming));
+          setMessages((prev) => mergeMessages(prev, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current));
+        } else {
+          setMessages((prev) =>
+            prev.filter((m) => {
+              const mSeq = Number(m.seq) || 0;
+              const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
+              if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return false;
+              if (mTime > 0 && mTime <= clearedAtMsRef.current) return false;
+              return true;
+            })
+          );
         }
       }
     } catch {}
-  }, [sendAck]);
+  }, [sendAck, updateClearBoundary]);
 
   // Part 2: Reload Partner Presence (Runs every 5s at offset 1s)
   const syncPresence = useCallback(async () => {
@@ -467,9 +561,14 @@ export default function ChatPage() {
         if (conf.theme && conf.theme !== currentThemeRef.current) {
           applyThemeStyle(conf.theme);
         }
+        const serverClearSeq = Number(conf.cleared_before_seq) || 0;
+        const serverClearMs = Number(conf.cleared_at_ms) || 0;
+        if (serverClearSeq > 0 || serverClearMs > 0) {
+          updateClearBoundary(serverClearSeq, serverClearMs);
+        }
       }
     } catch {}
-  }, [calcDays, applyThemeStyle]);
+  }, [calcDays, applyThemeStyle, updateClearBoundary]);
 
   // Persistent Chat: Initial fetch of full chat history on join / rejoin
   const loadHistory = useCallback(async () => {
@@ -482,6 +581,12 @@ export default function ChatPage() {
       const res = await fetch(url, { headers: getAuthHeaders(token) });
       if (res.ok) {
         const data = await res.json();
+        const serverClearSeq = Number(data.cleared_before_seq) || 0;
+        const serverClearMs = Number(data.cleared_at_ms) || 0;
+        if (serverClearSeq > 0 || serverClearMs > 0) {
+          updateClearBoundary(serverClearSeq, serverClearMs);
+        }
+
         let incoming: ChatMessage[] = (data.messages || []).filter(
           (m: ChatMessage) => Boolean(m.content?.trim() || m.image || m.audio)
         );
@@ -492,11 +597,21 @@ export default function ChatPage() {
               sendAck(m.id, "delivered");
             }
           });
-          setMessages((prev) => mergeMessages(prev, incoming));
+          setMessages((prev) => mergeMessages(prev, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current));
+        } else {
+          setMessages((prev) =>
+            prev.filter((m) => {
+              const mSeq = Number(m.seq) || 0;
+              const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
+              if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return false;
+              if (mTime > 0 && mTime <= clearedAtMsRef.current) return false;
+              return true;
+            })
+          );
         }
       }
     } catch {}
-  }, [sendAck]);
+  }, [sendAck, updateClearBoundary]);
 
   const loadSettings = syncSettings;
 
@@ -629,6 +744,23 @@ export default function ChatPage() {
             if (conf.theme && conf.theme !== currentThemeRef.current) {
               applyThemeStyle(conf.theme);
             }
+            const serverClearSeq = Number(conf.cleared_before_seq) || 0;
+            const serverClearMs = Number(conf.cleared_at_ms) || 0;
+            if (serverClearSeq > 0 || serverClearMs > 0) {
+              updateClearBoundary(serverClearSeq, serverClearMs);
+            }
+            return;
+          }
+
+          if (msg.type === "chat_cleared") {
+            const cSeq = Number(msg.cleared_before_seq) || 0;
+            const cMs = Number(msg.cleared_at_ms) || 0;
+            if (cSeq > 0 || cMs > 0) {
+              updateClearBoundary(cSeq, cMs);
+            }
+            setMessages([]);
+            clearPendingMessages().catch(() => {});
+            refreshPendingCount();
             return;
           }
 
@@ -655,8 +787,18 @@ export default function ChatPage() {
           if (chatItem.id) {
             if (!chatItem.content?.trim() && !chatItem.image && !chatItem.audio) return;
 
+            const mSeq = Number(chatItem.seq) || 0;
+            const mTime = Number(chatItem.time_ms) || getMessageDatetimeMs(chatItem);
+            if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return;
+            if (mTime > 0 && mTime <= clearedAtMsRef.current) return;
+
             const handleLegacyIncoming = (item: ChatMessage) => {
-              setMessages((prev) => mergeMessages(prev, [item]));
+              const itemSeq = Number(item.seq) || 0;
+              const itemTime = Number(item.time_ms) || getMessageDatetimeMs(item);
+              if (itemSeq > 0 && itemSeq <= clearedBeforeSeqRef.current) return;
+              if (itemTime > 0 && itemTime <= clearedAtMsRef.current) return;
+
+              setMessages((prev) => mergeMessages(prev, [item], clearedBeforeSeqRef.current, clearedAtMsRef.current));
 
               if (item.clientMessageId) {
                 removePendingMessage(item.clientMessageId).then(() => refreshPendingCount());
@@ -740,7 +882,7 @@ export default function ChatPage() {
       clearInterval(staggeredInterval);
       clearInterval(presenceInterval);
     };
-  }, [isLoggedIn, flushQueue, loadHistory, syncMessages, syncPresence, syncSettings, syncMissedEvents, loadSettings, calcDays, sendAck, applyThemeStyle, refreshPendingCount, processEvent]);
+  }, [isLoggedIn, flushQueue, loadHistory, syncMessages, syncPresence, syncSettings, syncMissedEvents, loadSettings, calcDays, sendAck, applyThemeStyle, refreshPendingCount, processEvent, updateClearBoundary]);
 
   // Login handler
   const handleLogin = async (name: string, pin: string, avatar: string, remember: boolean) => {
@@ -1000,14 +1142,25 @@ export default function ChatPage() {
   const handleExecuteClear = async () => {
     setClearConfirmOpen(false);
     setMessages([]);
+    await clearPendingMessages().catch(() => {});
+    refreshPendingCount();
+
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "chat_clear" }));
     }
     try {
-      await fetch(`${API_BASE}/api/messages`, {
+      const res = await fetch(`${API_BASE}/api/messages`, {
         method: "DELETE",
         headers: getAuthHeaders(sessionTokenRef.current),
       });
+      if (res.ok) {
+        const data = await res.json();
+        const cSeq = Number(data.cleared_before_seq) || 0;
+        const cMs = Number(data.cleared_at_ms) || 0;
+        if (cSeq > 0 || cMs > 0) {
+          updateClearBoundary(cSeq, cMs);
+        }
+      }
     } catch {}
   };
 

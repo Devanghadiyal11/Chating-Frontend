@@ -42,6 +42,9 @@ export interface CoupleSettings {
   disappearing_mode: number;
   couple_name: string;
   theme: ThemeType;
+  cleared_at_ms?: number;
+  cleared_before_seq?: number;
+  cleared_at_iso?: string;
 }
 
 export interface AppEvent {
