@@ -78,43 +78,40 @@ export function IncomingCall({ callerName, callType, onAccept, onReject }: Incom
           </div>
         )}
 
-        <div className="w-full flex items-center justify-around">
-          <div className="flex flex-col items-center gap-2">
-            <button
-              onClick={() => onReject()}
-              className="w-16 h-16 rounded-full bg-[var(--danger)] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center shadow-lg"
-              aria-label="Reject call"
-            >
-              <PhoneOff className="w-7 h-7 text-white" />
-            </button>
-            <span className="text-xs text-[var(--text-sub)] font-medium">Decline</span>
-          </div>
+        <div className="w-full flex items-center justify-center gap-4">
+          <button
+            type="button"
+            onClick={() => onReject()}
+            className="flex-1 max-w-[150px] h-13 rounded-full bg-[var(--danger)] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-2 shadow-lg text-white font-semibold text-sm cursor-pointer"
+            aria-label="Cancel call"
+          >
+            <PhoneOff className="w-5 h-5" />
+            <span>Cancel</span>
+          </button>
 
-          <div className="flex flex-col items-center gap-2">
-            <button
-              onClick={() => setShowQuickReplies((v) => !v)}
-              className="w-12 h-12 rounded-full bg-[var(--bg-card)] hover:bg-[var(--accent-dim)] active:scale-95 transition-all flex items-center justify-center border border-[var(--border)]"
-              aria-label="Decline with message"
-            >
-              <MessageSquare className="w-5 h-5" />
-            </button>
-            <span className="text-xs text-[var(--text-sub)]">Message</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowQuickReplies((v) => !v)}
+            className="w-12 h-12 shrink-0 rounded-full bg-[var(--bg-card)] hover:bg-[var(--accent-dim)] active:scale-95 transition-all flex items-center justify-center border border-[var(--border)] cursor-pointer"
+            aria-label="Decline with message"
+            title="Decline with message"
+          >
+            <MessageSquare className="w-5 h-5" />
+          </button>
 
-          <div className="flex flex-col items-center gap-2">
-            <button
-              onClick={onAccept}
-              className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-95 transition-all flex items-center justify-center shadow-lg shadow-emerald-500/40 animate-bounce"
-              aria-label="Accept call"
-            >
-              {callType === "video" ? (
-                <Video className="w-7 h-7 text-white" />
-              ) : (
-                <Phone className="w-7 h-7 text-white" />
-              )}
-            </button>
-            <span className="text-xs text-[var(--text-sub)] font-medium">Accept</span>
-          </div>
+          <button
+            type="button"
+            onClick={onAccept}
+            className="flex-1 max-w-[150px] h-13 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-95 transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/35 text-white font-semibold text-sm cursor-pointer"
+            aria-label="Accept call"
+          >
+            {callType === "video" ? (
+              <Video className="w-5 h-5" />
+            ) : (
+              <Phone className="w-5 h-5" />
+            )}
+            <span>Accept</span>
+          </button>
         </div>
       </div>
     </div>
