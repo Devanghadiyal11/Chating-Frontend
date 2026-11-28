@@ -282,6 +282,12 @@ export function useWebRTC({
         return;
       }
 
+      // If caller cancelled while media permission prompt was open, abort cleanly
+      if (activeCallIdRef.current !== callId) {
+        media.stopAllTracks();
+        return;
+      }
+
       const sent = signaling.sendSignal("call_initiate", callId, type, {});
       if (!sent) {
         showNotice("Connection lost. Could not place call.");
@@ -317,7 +323,15 @@ export function useWebRTC({
 
     try {
       const stream = await media.requestMedia(callTypeRef.current, "user");
+      if (activeCallIdRef.current !== callId) {
+        media.stopAllTracks();
+        return;
+      }
       const iceServers = await signaling.fetchIceServers();
+      if (activeCallIdRef.current !== callId) {
+        media.stopAllTracks();
+        return;
+      }
       const pc = createPeerConnection(iceServers, callId);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
