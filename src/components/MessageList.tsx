@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useEffect, useState } from "react";
+import React, { useRef, useEffect, useState, useCallback } from "react";
+import { ArrowDown } from "lucide-react";
 import { ChatMessage, DeliveryStatus } from "@/lib/types";
 import { burstHearts } from "@/lib/audio";
 
@@ -226,22 +227,87 @@ export const MessageList = React.memo(function MessageList({
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef<boolean>(true);
+  const prevMsgIdsRef = useRef<Set<string>>(new Set());
+  const hasInitializedScrollRef = useRef<boolean>(false);
+
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const lastTapRef = useRef<number>(0);
 
-  const handleScroll = () => {
-    const el = containerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom < 150;
-  };
+  // Filter valid messages to prevent empty bubbles (memoized for performance)
+  const validMessages = React.useMemo(() => {
+    return messages.filter((msg) => Boolean(msg.content?.trim() || msg.image || msg.audio));
+  }, [messages]);
 
   useEffect(() => {
-    if (isNearBottomRef.current) {
-      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onScroll = () => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const nearBottom = distanceFromBottom <= 100;
+      isNearBottomRef.current = nearBottom;
+
+      if (nearBottom) {
+        setShowScrollBtn((prev) => (prev ? false : prev));
+        setUnreadCount((prev) => (prev !== 0 ? 0 : prev));
+      } else {
+        setShowScrollBtn((prev) => (!prev ? true : prev));
+      }
+    };
+
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (validMessages.length === 0) {
+      prevMsgIdsRef.current.clear();
+      setUnreadCount(0);
+      setShowScrollBtn(false);
+      return;
     }
-  }, [messages.length]);
+
+    if (!hasInitializedScrollRef.current) {
+      validMessages.forEach((m) => prevMsgIdsRef.current.add(m.id));
+      hasInitializedScrollRef.current = true;
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      isNearBottomRef.current = true;
+      setShowScrollBtn(false);
+      setUnreadCount(0);
+      return;
+    }
+
+    const newMessages = validMessages.filter((m) => !prevMsgIdsRef.current.has(m.id));
+    prevMsgIdsRef.current = new Set(validMessages.map((m) => m.id));
+
+    if (newMessages.length === 0) return;
+
+    const sentByMe = newMessages.some(
+      (m) => m.sender?.toLowerCase() === currentUser.toLowerCase()
+    );
+
+    if (sentByMe || isNearBottomRef.current) {
+      bottomRef.current?.scrollIntoView({
+        behavior: newMessages.length > 5 ? "auto" : "smooth",
+      });
+      isNearBottomRef.current = true;
+      setUnreadCount(0);
+      setShowScrollBtn(false);
+    } else {
+      setUnreadCount((prev) => prev + newMessages.length);
+      setShowScrollBtn(true);
+    }
+  }, [validMessages, currentUser]);
+
+  const scrollToLatest = useCallback(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    isNearBottomRef.current = true;
+    setUnreadCount(0);
+    setShowScrollBtn(false);
+  }, []);
 
   const formatTime = (ms: number) => {
     return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
@@ -316,20 +382,15 @@ export const MessageList = React.memo(function MessageList({
     return "💕";
   };
 
-  // Filter valid messages to prevent empty bubbles (memoized for performance)
-  const validMessages = React.useMemo(() => {
-    return messages.filter((msg) => Boolean(msg.content?.trim() || msg.image || msg.audio));
-  }, [messages]);
-
   // Date divider tracking
   let lastDateLabel = "";
 
   return (
-    <div
-      ref={containerRef}
-      onScroll={handleScroll}
-      className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col bg-transparent"
-    >
+    <div className="relative flex-1 min-h-0 flex flex-col">
+      <div
+        ref={containerRef}
+        className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col bg-transparent"
+      >
       <div className="max-w-3xl xl:max-w-4xl mx-auto w-full flex flex-col flex-1">
         {/* Subtle Welcome Header */}
         {validMessages.length > 0 ? (
@@ -624,6 +685,24 @@ export const MessageList = React.memo(function MessageList({
 
         <div ref={bottomRef} />
       </div>
+      </div>
+
+      {/* WhatsApp-Style Floating Scroll to Latest Button */}
+      {showScrollBtn && (
+        <button
+          type="button"
+          onClick={scrollToLatest}
+          aria-label={unreadCount > 0 ? `Scroll to ${unreadCount} unread messages` : "Scroll to latest message"}
+          className="absolute bottom-4 right-4 sm:right-6 z-20 min-w-[42px] h-[42px] px-2.5 rounded-full bg-[var(--bg-card)]/95 border border-[var(--border)] text-[var(--text-main)] shadow-xl backdrop-blur-md flex items-center justify-center gap-1 hover:border-[var(--accent)] hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer"
+        >
+          <ArrowDown className="w-4 h-4 text-[var(--accent)]" />
+          {unreadCount > 0 && (
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </button>
+      )}
     </div>
   );
 });
