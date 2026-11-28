@@ -168,7 +168,7 @@ export default function ChatPage() {
   const [disappearingMode, setDisappearingMode] = useState(0);
   const [currentTheme, setCurrentTheme] = useState<ThemeType>("rose");
   const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(false);
 
   // Love Nudge Cooldown
   const [nudgeCooldown, setNudgeCooldown] = useState(0);

@@ -98,7 +98,7 @@ export function useWebRTC({
     (playEnd = false) => {
       stopCallTone();
       if (playEnd) {
-        playCallEndTone(soundEnabledRef.current);
+        playCallEndTone(true);
       }
       clearTimers();
 
@@ -284,7 +284,7 @@ export function useWebRTC({
         return;
       }
 
-      startCallTone("outgoing", soundEnabledRef.current);
+      startCallTone("outgoing", true);
 
       ringTimeoutRef.current = setTimeout(() => {
         if (
@@ -424,7 +424,7 @@ export function useWebRTC({
         callTypeRef.current = eventCallType === "audio" ? "audio" : "video";
         setIsIncoming(true);
         setCallState("RINGING");
-        startCallTone("incoming", soundEnabledRef.current);
+        startCallTone("incoming", true);
         signaling.sendSignal("call_ringing", callId, callTypeRef.current, {});
         return;
       }
