@@ -31,8 +31,9 @@ export function useCallSignaling(
         return false;
       }
 
-      const me = currentUserRef.current || "";
-      const receiver = me.toLowerCase() === "him" ? "Her" : "Him";
+      const me = (currentUserRef.current || "").trim().toLowerCase();
+      const isHim = ["him", "he", "boy", "boyfriend", "hubby"].includes(me);
+      const receiver = isHim ? "Her" : "Him";
 
       const event: CallSignalEvent = {
         type,

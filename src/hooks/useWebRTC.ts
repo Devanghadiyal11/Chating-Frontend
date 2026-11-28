@@ -566,7 +566,15 @@ export function useWebRTC({
       }
 
       if (type === "call_error") {
-        transitionToTerminal("FAILED", "Call interrupted. Please try again.", true);
+        const reason = String(payload.reason || "");
+        const errorMap: Record<string, string> = {
+          invalid_session_token: "Session expired. Please log out and log back in.",
+          unauthorized_participant: "Only Him and Her can place calls.",
+          call_already_in_progress: "A call is already in progress.",
+          invalid_receiver: "Invalid call recipient.",
+          invalid_or_ended_call: "Call already ended.",
+        };
+        transitionToTerminal("FAILED", errorMap[reason] || "Call interrupted. Please try again.", true);
         return;
       }
 
