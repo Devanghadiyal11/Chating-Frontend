@@ -34,6 +34,10 @@ export function useMediaDevices() {
   const [mediaError, setMediaError] = useState<string | null>(null);
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+  const isVideoOffRef = useRef(isVideoOff);
+  isVideoOffRef.current = isVideoOff;
 
   const supportsAudioOutputSelection =
     typeof window !== "undefined" &&
@@ -119,6 +123,9 @@ export function useMediaDevices() {
             height: { ideal: 720 },
           },
         });
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = false; // Mute microphone by default on video calls
+        });
         stream.getTracks().forEach((t) => {
           t.onended = () => {
             if (t.kind === "video") setIsVideoOff(true);
@@ -127,7 +134,7 @@ export function useMediaDevices() {
         });
         localStreamRef.current = stream;
         setLocalStream(stream);
-        setIsMuted(false);
+        setIsMuted(true);
         setIsVideoOff(false);
         setFacingMode(facing);
         refreshAudioOutputs();
@@ -238,7 +245,9 @@ export function useMediaDevices() {
     localStream,
     localStreamRef,
     isMuted,
+    isMutedRef,
     isVideoOff,
+    isVideoOffRef,
     facingMode,
     audioOutputs,
     selectedAudioOutputId,

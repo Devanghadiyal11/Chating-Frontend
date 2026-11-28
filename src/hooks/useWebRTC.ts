@@ -209,6 +209,10 @@ export function useWebRTC({
           }
           setCallState("CONNECTED");
           setConnectionLabel("Connected");
+          signaling.sendSignal("call_media_state", callId, callTypeRef.current, {
+            muted: media.isMutedRef.current,
+            videoOff: media.isVideoOffRef.current,
+          });
         } else if (iceState === "disconnected" || connState === "disconnected") {
           setCallState("RECONNECTING");
           setConnectionLabel("Reconnecting...");
