@@ -2,6 +2,11 @@
 
 import React, { useState, useEffect } from "react";
 
+interface ActivityPattern {
+  label: string;  // e.g. "Usually active at night"
+  emoji: string;  // e.g. "🌙"
+}
+
 interface HeaderProps {
   coupleName: string;
   nudgeCooldown: number;
@@ -9,7 +14,8 @@ interface HeaderProps {
   connectionStatus?: "connected" | "reconnecting" | "offline";
   pendingCount?: number;
   partnerName?: string | null;
-  partnerLastSeenTs?: number | null; // Unix epoch seconds
+  partnerLastSeenTs?: number | null;       // Unix epoch seconds
+  partnerActivityPattern?: ActivityPattern | null;
   photoCount?: number;
   onOpenSidebar: () => void;
   onEditCoupleName?: () => void;
@@ -21,12 +27,12 @@ interface HeaderProps {
 /** Format a unix timestamp (seconds) into a human-readable "last seen" string */
 function formatLastSeen(ts: number): string {
   const diffSec = Math.floor(Date.now() / 1000 - ts);
-  if (diffSec < 5) return "last seen just now";
-  if (diffSec < 60) return `last seen ${diffSec}s ago`;
+  if (diffSec < 5)   return "last seen just now";
+  if (diffSec < 60)  return `last seen ${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `last seen ${diffMin}m ago`;
+  if (diffMin < 60)  return `last seen ${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `last seen ${diffHr}h ago`;
+  if (diffHr < 24)   return `last seen ${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay === 1) return "last seen yesterday";
   return `last seen ${diffDay} days ago`;
@@ -40,6 +46,7 @@ export function Header({
   pendingCount = 0,
   partnerName = null,
   partnerLastSeenTs = null,
+  partnerActivityPattern = null,
   photoCount = 0,
   onOpenSidebar,
   onEditCoupleName,
@@ -61,6 +68,9 @@ export function Header({
     }, 30_000);
     return () => clearInterval(timer);
   }, [partnerLastSeenTs, partnerName]);
+
+  // Show activity pattern only when partner is offline and we have enough data
+  const showActivity = !partnerName && partnerActivityPattern?.label;
 
   return (
     <header className="h-16 px-4 sm:px-6 lg:px-8 border-b border-[var(--border)] bg-[var(--bg-dark)] flex items-center justify-between shrink-0 z-10">
@@ -85,35 +95,46 @@ export function Header({
             <span className="text-xs sm:text-sm">💕</span>
           </button>
 
-          {/* Connection / Presence Indicator */}
-          <div className="flex items-center gap-1.5 text-[10px] mt-0.5">
+          {/* Presence / Status Row */}
+          <div className="flex items-center gap-1.5 text-[10px] mt-0.5 flex-wrap">
             {partnerName ? (
+              /* ── Partner is ONLINE ── */
               <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 Connected with {partnerName}
               </span>
             ) : lastSeenLabel ? (
-              /* Partner is offline — show last seen */
-              <span className="text-[var(--text-muted,#9ca3af)] font-medium flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
-                {lastSeenLabel}
-              </span>
+              /* ── Partner is OFFLINE — last seen + activity pattern ── */
+              <>
+                <span className="text-[#9ca3af] font-medium flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-gray-500" />
+                  {lastSeenLabel}
+                </span>
+                {showActivity && (
+                  <span className="text-[#6b7280] flex items-center gap-0.5">
+                    <span className="opacity-50">·</span>
+                    <span>{partnerActivityPattern!.emoji}</span>
+                    <span>{partnerActivityPattern!.label}</span>
+                  </span>
+                )}
+              </>
             ) : connectionStatus === "connected" ? (
               <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 Connected
               </span>
             ) : connectionStatus === "reconnecting" ? (
               <span className="text-amber-400 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
                 Reconnecting...
               </span>
             ) : (
               <span className="text-rose-400 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                 Offline
               </span>
             )}
+
             {pendingCount > 0 && (
               <span className="text-amber-300 font-bold pl-0.5">
                 • {pendingCount} queued

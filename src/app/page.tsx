@@ -184,6 +184,9 @@ export default function ChatPage() {
   // Partner last-seen timestamp (unix epoch seconds, null = unknown)
   const [partnerLastSeenTs, setPartnerLastSeenTs] = useState<number | null>(null);
 
+  // Partner activity pattern (e.g. "Usually active at night 🌙")
+  const [partnerActivityPattern, setPartnerActivityPattern] = useState<{ label: string; emoji: string } | null>(null);
+
   // Reply Target State
   const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
 
@@ -557,6 +560,19 @@ export default function ChatPage() {
         const partnerTs = lsData.last_seen?.[partnerKey];
         if (partnerTs) {
           setPartnerLastSeenTs(partnerTs as number);
+        }
+      }
+
+      // Fetch partner's activity pattern (which time of day they're usually online)
+      const partnerKey = user.toLowerCase() === "him" ? "Her" : "Him";
+      const apRes = await fetch(`${API_BASE}/api/activity-pattern?username=${encodeURIComponent(partnerKey)}`, {
+        headers: getAuthHeaders(token),
+      });
+      if (apRes.ok) {
+        const apData = await apRes.json();
+        const pattern = apData.patterns?.[partnerKey];
+        if (pattern?.label) {
+          setPartnerActivityPattern({ label: pattern.label, emoji: pattern.emoji });
         }
       }
     } catch {}
@@ -1270,6 +1286,7 @@ export default function ChatPage() {
                 pendingCount={pendingCount}
                 partnerName={isPartnerOnline ? partnerDisplayName : null}
                 partnerLastSeenTs={isPartnerOnline ? null : partnerLastSeenTs}
+                partnerActivityPattern={isPartnerOnline ? null : partnerActivityPattern}
                 photoCount={photoCount}
                 onOpenSidebar={() => setSidebarOpen(true)}
                 onEditCoupleName={() => setAnniversaryModalOpen(true)}
