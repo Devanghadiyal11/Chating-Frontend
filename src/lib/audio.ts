@@ -6,27 +6,54 @@ export function getAudioContext(): AudioContext {
     audioCtx = new AudioCtx();
   }
   if (audioCtx && audioCtx.state === "suspended") {
-    audioCtx.resume();
+    audioCtx.resume().catch(() => {});
   }
   return audioCtx!;
 }
 
-export function playTone(freq: number, type: OscillatorType, duration: number, delay = 0, soundEnabled = true) {
+/** Call synchronously inside a user click/tap handler to unlock Web Audio on iOS/Android/Chrome */
+export function unlockAudio() {
+  if (typeof window === "undefined") return;
+  try {
+    const ctx = getAudioContext();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore on restricted environments
+  }
+}
+
+export function playTone(
+  freq: number,
+  type: OscillatorType,
+  duration: number,
+  delay = 0,
+  soundEnabled = true,
+  volume = 0.16
+) {
   if (!soundEnabled || typeof window === "undefined") return;
   try {
     const ctx = getAudioContext();
-    setTimeout(() => {
+    const trigger = () => {
+      const startAt = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.frequency.setValueAtTime(freq, startAt);
+      gain.gain.setValueAtTime(volume, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.001, startAt + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
-    }, delay * 1000);
+      osc.start(startAt);
+      osc.stop(startAt + duration + 0.02);
+    };
+
+    if (ctx.state === "suspended") {
+      ctx.resume().then(trigger).catch(() => {});
+    } else {
+      trigger();
+    }
   } catch {
     // Ignore audio errors on autoplay-restricted devices
   }
@@ -138,19 +165,19 @@ export function startCallTone(mode: "incoming" | "outgoing", soundEnabled = true
   const playPattern = () => {
     if (mode === "incoming") {
       // Pleasant WhatsApp-style marimba-like two-phrase ring
-      playTone(587.33, "sine", 0.18, 0, true);     // D5
-      playTone(783.99, "sine", 0.18, 0.14, true);  // G5
-      playTone(987.77, "sine", 0.22, 0.28, true);  // B5
-      playTone(783.99, "sine", 0.25, 0.48, true);  // G5
+      playTone(587.33, "sine", 0.18, 0, true, 0.22);     // D5
+      playTone(783.99, "sine", 0.18, 0.14, true, 0.22);  // G5
+      playTone(987.77, "sine", 0.22, 0.28, true, 0.24);  // B5
+      playTone(783.99, "sine", 0.25, 0.48, true, 0.22);  // G5
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try {
           navigator.vibrate([220, 120, 220]);
         } catch {}
       }
     } else {
-      // Gentle outgoing ringback tone
-      playTone(440, "sine", 0.45, 0, true);
-      playTone(480, "sine", 0.45, 0, true);
+      // Audible outgoing ringback tone (classic dual-tone pulse)
+      playTone(440, "sine", 0.65, 0, true, 0.18);
+      playTone(480, "sine", 0.65, 0, true, 0.18);
     }
   };
 

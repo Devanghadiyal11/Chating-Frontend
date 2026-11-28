@@ -10,7 +10,7 @@ import {
 } from "@/lib/callTypes";
 import { useMediaDevices } from "@/hooks/useMediaDevices";
 import { useCallSignaling } from "@/hooks/useCallSignaling";
-import { startCallTone, stopCallTone, playCallEndTone } from "@/lib/audio";
+import { startCallTone, stopCallTone, playCallEndTone, unlockAudio } from "@/lib/audio";
 
 const RING_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_CALL_RING_TIMEOUT_MS) || 45_000;
 
@@ -247,6 +247,8 @@ export function useWebRTC({
   // ── 1. Initiate Outgoing Call ──
   const initiateCall = useCallback(
     async (type: CallType) => {
+      // Unlock AudioContext synchronously inside user click gesture before async getUserMedia
+      unlockAudio();
       if (callStateRef.current !== "IDLE" && !TERMINAL_STATES.has(callStateRef.current)) {
         return;
       }
@@ -603,8 +605,11 @@ export function useWebRTC({
     };
   }, [callState]);
 
-  // ── 8. Tab Refresh / Browser Close Cleanup ──
+  // ── 8. Unlock Audio on First Gesture & Tab Refresh / Browser Close Cleanup ──
   useEffect(() => {
+    const onFirstInteraction = () => unlockAudio();
+    window.addEventListener("pointerdown", onFirstInteraction, { passive: true });
+
     const onBeforeUnload = () => {
       const callId = activeCallIdRef.current;
       if (callId && !TERMINAL_STATES.has(callStateRef.current) && callStateRef.current !== "IDLE") {
@@ -614,6 +619,7 @@ export function useWebRTC({
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
+      window.removeEventListener("pointerdown", onFirstInteraction);
       window.removeEventListener("beforeunload", onBeforeUnload);
       releaseResources(false);
     };
