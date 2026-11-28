@@ -181,6 +181,9 @@ export default function ChatPage() {
   const [connectionStatus, setConnectionStatus] = useState<"connected" | "reconnecting" | "offline">("reconnecting");
   const [pendingCount, setPendingCount] = useState(0);
 
+  // Partner last-seen timestamp (unix epoch seconds, null = unknown)
+  const [partnerLastSeenTs, setPartnerLastSeenTs] = useState<number | null>(null);
+
   // Reply Target State
   const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
 
@@ -543,6 +546,19 @@ export default function ChatPage() {
           setOnlineUsers(data.users);
         }
       }
+
+      // Fetch last-seen timestamps for partner
+      const lsRes = await fetch(`${API_BASE}/api/last-seen?username=${encodeURIComponent(user)}`, {
+        headers: getAuthHeaders(token),
+      });
+      if (lsRes.ok) {
+        const lsData = await lsRes.json();
+        const partnerKey = user.toLowerCase() === "him" ? "Her" : "Him";
+        const partnerTs = lsData.last_seen?.[partnerKey];
+        if (partnerTs) {
+          setPartnerLastSeenTs(partnerTs as number);
+        }
+      }
     } catch {}
   }, []);
 
@@ -718,6 +734,9 @@ export default function ChatPage() {
           if (msg.type === "partner_offline") {
             const offlineUser = msg.username ? msg.username.toLowerCase() : "";
             setOnlineUsers((prev) => prev.filter((u) => u.toLowerCase() !== offlineUser));
+            if (msg.last_seen_ts) {
+              setPartnerLastSeenTs(msg.last_seen_ts as number);
+            }
             return;
           }
 
@@ -1250,6 +1269,7 @@ export default function ChatPage() {
                 connectionStatus={connectionStatus}
                 pendingCount={pendingCount}
                 partnerName={isPartnerOnline ? partnerDisplayName : null}
+                partnerLastSeenTs={isPartnerOnline ? null : partnerLastSeenTs}
                 photoCount={photoCount}
                 onOpenSidebar={() => setSidebarOpen(true)}
                 onEditCoupleName={() => setAnniversaryModalOpen(true)}

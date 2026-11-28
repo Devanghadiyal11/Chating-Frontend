@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState, useEffect } from "react";
 
 interface HeaderProps {
   coupleName: string;
@@ -9,12 +9,27 @@ interface HeaderProps {
   connectionStatus?: "connected" | "reconnecting" | "offline";
   pendingCount?: number;
   partnerName?: string | null;
+  partnerLastSeenTs?: number | null; // Unix epoch seconds
   photoCount?: number;
   onOpenSidebar: () => void;
   onEditCoupleName?: () => void;
   onSendNudge: () => void;
   onToggleSound: () => void;
   onOpenVault?: () => void;
+}
+
+/** Format a unix timestamp (seconds) into a human-readable "last seen" string */
+function formatLastSeen(ts: number): string {
+  const diffSec = Math.floor(Date.now() / 1000 - ts);
+  if (diffSec < 5) return "last seen just now";
+  if (diffSec < 60) return `last seen ${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `last seen ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `last seen ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return "last seen yesterday";
+  return `last seen ${diffDay} days ago`;
 }
 
 export function Header({
@@ -24,6 +39,7 @@ export function Header({
   connectionStatus = "connected",
   pendingCount = 0,
   partnerName = null,
+  partnerLastSeenTs = null,
   photoCount = 0,
   onOpenSidebar,
   onEditCoupleName,
@@ -31,6 +47,21 @@ export function Header({
   onToggleSound,
   onOpenVault,
 }: HeaderProps) {
+  // Live-updating "last seen" label — re-renders every 30s so relative time stays fresh
+  const [lastSeenLabel, setLastSeenLabel] = useState<string>("");
+
+  useEffect(() => {
+    if (partnerLastSeenTs == null || partnerName != null) {
+      setLastSeenLabel("");
+      return;
+    }
+    setLastSeenLabel(formatLastSeen(partnerLastSeenTs));
+    const timer = setInterval(() => {
+      setLastSeenLabel(formatLastSeen(partnerLastSeenTs));
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [partnerLastSeenTs, partnerName]);
+
   return (
     <header className="h-16 px-4 sm:px-6 lg:px-8 border-b border-[var(--border)] bg-[var(--bg-dark)] flex items-center justify-between shrink-0 z-10">
       <div className="flex items-center gap-2.5 min-w-0">
@@ -54,12 +85,18 @@ export function Header({
             <span className="text-xs sm:text-sm">💕</span>
           </button>
 
-          {/* One Clear Connection Indicator */}
+          {/* Connection / Presence Indicator */}
           <div className="flex items-center gap-1.5 text-[10px] mt-0.5">
             {partnerName ? (
               <span className="text-emerald-400 font-semibold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                 Connected with {partnerName}
+              </span>
+            ) : lastSeenLabel ? (
+              /* Partner is offline — show last seen */
+              <span className="text-[var(--text-muted,#9ca3af)] font-medium flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                {lastSeenLabel}
               </span>
             ) : connectionStatus === "connected" ? (
               <span className="text-emerald-400 font-semibold flex items-center gap-1">
