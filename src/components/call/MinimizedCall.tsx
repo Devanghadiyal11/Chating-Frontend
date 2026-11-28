@@ -35,8 +35,14 @@ export function MinimizedCall({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = remoteStream;
-    if (audioRef.current) audioRef.current.srcObject = remoteStream;
+    if (videoRef.current) {
+      videoRef.current.srcObject = remoteStream;
+      videoRef.current.play().catch(() => {});
+    }
+    if (audioRef.current) {
+      audioRef.current.srcObject = remoteStream;
+      audioRef.current.play().catch(() => {});
+    }
   }, [remoteStream]);
 
   const hasRemoteVideo =
@@ -49,7 +55,7 @@ export function MinimizedCall({
 
   return (
     <div className="fixed bottom-20 right-4 z-[95] w-40 sm:w-48 rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border)] shadow-2xl">
-      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      <audio ref={audioRef} autoPlay playsInline className="sr-only" />
 
       <div onClick={onRestore} className="relative aspect-[4/3] bg-black cursor-pointer">
         {hasRemoteVideo ? (

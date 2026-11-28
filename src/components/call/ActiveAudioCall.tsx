@@ -47,6 +47,7 @@ export function ActiveAudioCall({
     const el = audioRef.current;
     if (!el) return;
     el.srcObject = remoteStream;
+    el.play().catch(() => {});
   }, [remoteStream]);
 
   useEffect(() => {
@@ -57,7 +58,7 @@ export function ActiveAudioCall({
 
   return (
     <div className="fixed inset-0 z-[100] bg-[var(--bg-root)] text-[var(--text-main)] flex flex-col items-center justify-between py-8 px-6">
-      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      <audio ref={audioRef} autoPlay playsInline className="sr-only" />
 
       {/* Top Bar */}
       <div className="w-full max-w-lg flex items-center justify-between">

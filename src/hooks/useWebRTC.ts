@@ -59,7 +59,9 @@ export function useWebRTC({
   const [callBanner, setCallBanner] = useState<string | null>(null);
 
   const media = useMediaDevices();
+  const { stopAllTracks } = media;
   const signaling = useCallSignaling(wsRef, sessionTokenRef, currentUserRef);
+  const { sendSignal } = signaling;
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -111,7 +113,7 @@ export function useWebRTC({
         pcRef.current = null;
       }
 
-      media.stopAllTracks();
+      stopAllTracks();
       remoteStreamRef.current = null;
       iceQueueRef.current = [];
       activeCallIdRef.current = null;
@@ -127,7 +129,7 @@ export function useWebRTC({
       setActiveFilter("none");
       setConnectionLabel("Connecting...");
     },
-    [clearTimers, media, soundEnabledRef]
+    [clearTimers, stopAllTracks]
   );
 
   const transitionToTerminal = useCallback(
@@ -609,6 +611,13 @@ export function useWebRTC({
     };
   }, [callState]);
 
+  const sendSignalRef = useRef(sendSignal);
+  sendSignalRef.current = sendSignal;
+  const stopAllTracksRef = useRef(stopAllTracks);
+  stopAllTracksRef.current = stopAllTracks;
+  const releaseResourcesRef = useRef(releaseResources);
+  releaseResourcesRef.current = releaseResources;
+
   // ── 8. Unlock Audio on First Gesture & Tab Refresh / Browser Close Cleanup ──
   useEffect(() => {
     const onFirstInteraction = () => unlockAudio();
@@ -617,17 +626,17 @@ export function useWebRTC({
     const onBeforeUnload = () => {
       const callId = activeCallIdRef.current;
       if (callId && !TERMINAL_STATES.has(callStateRef.current) && callStateRef.current !== "IDLE") {
-        signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "tab_closed" });
+        sendSignalRef.current("call_end", callId, callTypeRef.current, { reason: "tab_closed" });
       }
-      media.stopAllTracks();
+      stopAllTracksRef.current();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
       window.removeEventListener("pointerdown", onFirstInteraction);
       window.removeEventListener("beforeunload", onBeforeUnload);
-      releaseResources(false);
+      releaseResourcesRef.current(false);
     };
-  }, [media, releaseResources, signaling]);
+  }, []);
 
   return {
     callState,

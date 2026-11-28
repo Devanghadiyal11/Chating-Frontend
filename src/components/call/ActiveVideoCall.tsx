@@ -88,8 +88,8 @@ export function ActiveVideoCall({
   onMinimize,
   onEndCall,
 }: ActiveVideoCallProps) {
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [swappedView, setSwappedView] = useState(false);
@@ -103,19 +103,21 @@ export function ActiveVideoCall({
     document.pictureInPictureEnabled;
 
   useEffect(() => {
-    const mainEl = swappedView ? localVideoRef.current : remoteVideoRef.current;
-    const pipEl = swappedView ? remoteVideoRef.current : localVideoRef.current;
+    const mainEl = mainVideoRef.current;
+    const pipEl = pipVideoRef.current;
+    const audioEl = remoteAudioRef.current;
 
-    if (swappedView) {
-      if (mainEl) mainEl.srcObject = localStream;
-      if (pipEl) pipEl.srcObject = remoteStream;
-    } else {
-      if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
+    if (mainEl) {
+      mainEl.srcObject = swappedView ? localStream : remoteStream;
+      mainEl.play().catch(() => {});
     }
-
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteStream;
+    if (pipEl) {
+      pipEl.srcObject = swappedView ? remoteStream : localStream;
+      pipEl.play().catch(() => {});
+    }
+    if (audioEl) {
+      audioEl.srcObject = remoteStream;
+      audioEl.play().catch(() => {});
     }
   }, [localStream, remoteStream, swappedView]);
 
@@ -139,7 +141,7 @@ export function ActiveVideoCall({
   }, [incomingReaction]);
 
   const handleNativePiP = async () => {
-    const target = remoteVideoRef.current;
+    const target = swappedView ? pipVideoRef.current : mainVideoRef.current;
     if (!target || !supportsPiP) {
       onMinimize();
       return;
@@ -181,12 +183,12 @@ export function ActiveVideoCall({
         setEffectsOpen(false);
       }}
     >
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
       {/* Main Video Stage */}
       <div className="relative flex-1 w-full h-full bg-black flex items-center justify-center overflow-hidden">
         <video
-          ref={mainIsLocal ? localVideoRef : remoteVideoRef}
+          ref={mainVideoRef}
           autoPlay
           playsInline
           muted
@@ -308,7 +310,7 @@ export function ActiveVideoCall({
           }`}
         >
           <video
-            ref={mainIsLocal ? remoteVideoRef : localVideoRef}
+            ref={pipVideoRef}
             autoPlay
             playsInline
             muted
