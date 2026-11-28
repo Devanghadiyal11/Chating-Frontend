@@ -15,11 +15,18 @@ import {
   clearPendingMessages,
 } from "@/lib/indexedDb";
 import { encryptPhoto, decryptPhoto, decryptMessages } from "@/lib/crypto";
-import { playMessageChime, playLoveNudgeChime, burstHearts } from "@/lib/audio";
+import {
+  playMessageChime,
+  playLoveNudgeChime,
+  burstHearts,
+} from "@/lib/audio";
 import { Header } from "@/components/Header";
 import { MessageList } from "@/components/MessageList";
 import { ChatInput } from "@/components/ChatInput";
 import { Sidebar } from "@/components/Sidebar";
+import { CallOverlay } from "@/components/call/CallOverlay";
+import { useWebRTC } from "@/hooks/useWebRTC";
+import { CallSignalEvent } from "@/lib/callTypes";
 
 // Modals
 import { ThemeModal } from "@/components/modals/ThemeModal";
@@ -210,6 +217,17 @@ export default function ChatPage() {
 
   // Server-controlled chat clear boundary
   const clearedBeforeSeqRef = useRef<number>(0);
+
+  const sendQuickReplyRef = useRef<(text: string) => void>(() => {});
+  const webrtc = useWebRTC({
+    wsRef,
+    sessionTokenRef,
+    currentUserRef,
+    soundEnabledRef,
+    onSendQuickReply: (text) => sendQuickReplyRef.current(text),
+  });
+  const handleCallSignalRef = useRef<(msg: CallSignalEvent) => void>(() => {});
+  handleCallSignalRef.current = webrtc.handleSignalEvent;
   const clearedAtMsRef = useRef<number>(0);
 
   // Helper to update clear boundary and prune stale messages
@@ -817,6 +835,14 @@ export default function ChatPage() {
             return;
           }
 
+          if (
+            typeof msg.type === "string" &&
+            (msg.type.startsWith("call_") || msg.type === "ice_candidate")
+          ) {
+            handleCallSignalRef.current(msg);
+            return;
+          }
+
           // Legacy chat / photo / audio payload fallback
           const chatItem: ChatMessage = msg;
           if (chatItem.id) {
@@ -1034,6 +1060,10 @@ export default function ChatPage() {
 
     // 4. Asynchronously write encrypted payload to durable IndexedDB queue in background
     savePendingMessage(networkPayload as PendingMessage).then(refreshPendingCount).catch(() => {});
+  };
+
+  sendQuickReplyRef.current = (text: string) => {
+    handleSendMessage(text, null);
   };
 
   // Send Audio Note (Instant WebSocket dispatch)
@@ -1288,11 +1318,14 @@ export default function ChatPage() {
                 partnerLastSeenTs={isPartnerOnline ? null : partnerLastSeenTs}
                 partnerActivityPattern={isPartnerOnline ? null : partnerActivityPattern}
                 photoCount={photoCount}
+                callActive={webrtc.callState !== "IDLE"}
                 onOpenSidebar={() => setSidebarOpen(true)}
                 onEditCoupleName={() => setAnniversaryModalOpen(true)}
                 onSendNudge={handleSendNudge}
                 onToggleSound={() => setSoundEnabled((prev) => !prev)}
                 onOpenVault={() => setVaultOpen(true)}
+                onStartVideoCall={() => webrtc.initiateCall("video")}
+                onStartVoiceCall={() => webrtc.initiateCall("audio")}
               />
 
               <MessageList
@@ -1355,6 +1388,47 @@ export default function ChatPage() {
         isOpen={clearConfirmOpen}
         onClose={() => setClearConfirmOpen(false)}
         onConfirm={handleExecuteClear}
+      />
+
+      {/* Live Audio & Video Call Overlay */}
+      <CallOverlay
+        callState={webrtc.callState}
+        callType={webrtc.callType}
+        isIncoming={webrtc.isIncoming}
+        myName={currentUser || "Me"}
+        partnerName={
+          currentUser.toLowerCase() === "him"
+            ? "Her"
+            : currentUser.toLowerCase() === "her"
+            ? "Him"
+            : "Partner"
+        }
+        localStream={webrtc.localStream}
+        remoteStream={webrtc.remoteStream}
+        isMuted={webrtc.isMuted}
+        isVideoOff={webrtc.isVideoOff}
+        facingMode={webrtc.facingMode}
+        audioOutputs={webrtc.audioOutputs}
+        selectedAudioOutputId={webrtc.selectedAudioOutputId}
+        supportsAudioOutputSelection={webrtc.supportsAudioOutputSelection}
+        partnerMuted={webrtc.partnerMuted}
+        partnerVideoOff={webrtc.partnerVideoOff}
+        callDurationSec={webrtc.callDurationSec}
+        connectionLabel={webrtc.connectionLabel}
+        isMinimized={webrtc.isMinimized}
+        activeFilter={webrtc.activeFilter}
+        incomingReaction={webrtc.incomingReaction}
+        callBanner={webrtc.callBanner}
+        onAccept={webrtc.acceptCall}
+        onReject={webrtc.rejectCall}
+        onEndCall={webrtc.endCall}
+        onToggleMute={webrtc.toggleMute}
+        onToggleVideo={webrtc.toggleVideo}
+        onFlipCamera={webrtc.flipCamera}
+        onSelectAudioOutput={webrtc.setSelectedAudioOutputId}
+        onChangeFilter={webrtc.setActiveFilter}
+        onSendReaction={webrtc.sendReaction}
+        onSetMinimized={webrtc.setIsMinimized}
       />
     </div>
   );

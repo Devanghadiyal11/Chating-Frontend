@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { Video, Phone } from "lucide-react";
 
 interface ActivityPattern {
   label: string;  // e.g. "Usually active at night"
@@ -17,11 +18,14 @@ interface HeaderProps {
   partnerLastSeenTs?: number | null;       // Unix epoch seconds
   partnerActivityPattern?: ActivityPattern | null;
   photoCount?: number;
+  callActive?: boolean;
   onOpenSidebar: () => void;
   onEditCoupleName?: () => void;
   onSendNudge: () => void;
   onToggleSound: () => void;
   onOpenVault?: () => void;
+  onStartVideoCall?: () => void;
+  onStartVoiceCall?: () => void;
 }
 
 /** Format a unix timestamp (seconds) into a human-readable "last seen" string */
@@ -48,11 +52,14 @@ export function Header({
   partnerLastSeenTs = null,
   partnerActivityPattern = null,
   photoCount = 0,
+  callActive = false,
   onOpenSidebar,
   onEditCoupleName,
   onSendNudge,
   onToggleSound,
   onOpenVault,
+  onStartVideoCall,
+  onStartVoiceCall,
 }: HeaderProps) {
   // Live-updating "last seen" label — re-renders every 30s so relative time stays fresh
   const [lastSeenLabel, setLastSeenLabel] = useState<string>("");
@@ -144,8 +151,40 @@ export function Header({
         </div>
       </div>
 
-      {/* Action Buttons: Memories Vault, Love Nudge & Notification Sound */}
+      {/* Action Buttons: Video/Voice Call, Memories Vault, Love Nudge & Notification Sound */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {onStartVideoCall && (
+          <button
+            onClick={onStartVideoCall}
+            disabled={callActive || connectionStatus !== "connected"}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-transform active:scale-92 ${
+              partnerName && !callActive
+                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/25"
+                : "bg-[var(--bg-card)] border-[var(--border)] text-white/60 opacity-70"
+            }`}
+            title={partnerName ? "Live Video Call 📹" : "Video Call (partner offline)"}
+            aria-label="Start video call"
+          >
+            <Video className="w-4 h-4" />
+          </button>
+        )}
+
+        {onStartVoiceCall && (
+          <button
+            onClick={onStartVoiceCall}
+            disabled={callActive || connectionStatus !== "connected"}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-transform active:scale-92 ${
+              partnerName && !callActive
+                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/25"
+                : "bg-[var(--bg-card)] border-[var(--border)] text-white/60 opacity-70"
+            }`}
+            title={partnerName ? "Voice Call 📞" : "Voice Call (partner offline)"}
+            aria-label="Start voice call"
+          >
+            <Phone className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         <button
           onClick={onOpenVault}
           className="relative px-2.5 h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] text-xs flex items-center gap-1 font-bold active:scale-92 transition-transform hover:border-[var(--accent)] text-white/90"

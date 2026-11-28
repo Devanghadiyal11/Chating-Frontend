@@ -121,3 +121,46 @@ export function burstHearts(count = 28) {
     }, delayMs);
   }
 }
+
+let callToneInterval: ReturnType<typeof setInterval> | null = null;
+
+export function stopCallTone() {
+  if (callToneInterval) {
+    clearInterval(callToneInterval);
+    callToneInterval = null;
+  }
+}
+
+export function startCallTone(mode: "incoming" | "outgoing", soundEnabled = true) {
+  stopCallTone();
+  if (!soundEnabled || typeof window === "undefined") return;
+
+  const playPattern = () => {
+    if (mode === "incoming") {
+      // Pleasant WhatsApp-style marimba-like two-phrase ring
+      playTone(587.33, "sine", 0.18, 0, true);     // D5
+      playTone(783.99, "sine", 0.18, 0.14, true);  // G5
+      playTone(987.77, "sine", 0.22, 0.28, true);  // B5
+      playTone(783.99, "sine", 0.25, 0.48, true);  // G5
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        try {
+          navigator.vibrate([220, 120, 220]);
+        } catch {}
+      }
+    } else {
+      // Gentle outgoing ringback tone
+      playTone(440, "sine", 0.45, 0, true);
+      playTone(480, "sine", 0.45, 0, true);
+    }
+  };
+
+  playPattern();
+  callToneInterval = setInterval(playPattern, mode === "incoming" ? 2200 : 2800);
+}
+
+export function playCallEndTone(soundEnabled = true) {
+  stopCallTone();
+  if (!soundEnabled) return;
+  playTone(480, "sine", 0.14, 0, true);
+  playTone(340, "sine", 0.22, 0.12, true);
+}
