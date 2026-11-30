@@ -153,10 +153,9 @@ export function useMediaDevices() {
           }
         }
 
-        const hasAudio = stream.getAudioTracks().length > 0;
         const hasVideo = stream.getVideoTracks().length > 0;
         stream.getAudioTracks().forEach((t) => {
-          t.enabled = true;
+          t.enabled = false; // Mute microphone by default on video calls
         });
         stream.getTracks().forEach((t) => {
           t.onended = () => {
@@ -166,7 +165,7 @@ export function useMediaDevices() {
         });
         localStreamRef.current = stream;
         setLocalStream(stream);
-        setIsMuted(!hasAudio);
+        setIsMuted(true);
         setIsVideoOff(!hasVideo);
         setFacingMode(facing);
         refreshAudioOutputs();
