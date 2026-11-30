@@ -17,13 +17,11 @@ interface HeaderProps {
   partnerName?: string | null;
   partnerLastSeenTs?: number | null;       // Unix epoch seconds
   partnerActivityPattern?: ActivityPattern | null;
-  photoCount?: number;
   callActive?: boolean;
   onOpenSidebar: () => void;
   onEditCoupleName?: () => void;
   onSendNudge: () => void;
   onToggleSound: () => void;
-  onOpenVault?: () => void;
   onStartVideoCall?: () => void;
   onStartVoiceCall?: () => void;
 }
@@ -51,13 +49,11 @@ export function Header({
   partnerName = null,
   partnerLastSeenTs = null,
   partnerActivityPattern = null,
-  photoCount = 0,
   callActive = false,
   onOpenSidebar,
   onEditCoupleName,
   onSendNudge,
   onToggleSound,
-  onOpenVault,
   onStartVideoCall,
   onStartVoiceCall,
 }: HeaderProps) {
@@ -151,7 +147,7 @@ export function Header({
         </div>
       </div>
 
-      {/* Action Buttons: Video/Voice Call, Memories Vault, Love Nudge & Notification Sound */}
+      {/* Action Buttons: Video/Voice Call, Love Nudge & Notification Sound */}
       <div className="flex items-center gap-1.5 shrink-0">
         {onStartVideoCall && (
           <button
@@ -184,20 +180,6 @@ export function Header({
             <Phone className="w-3.5 h-3.5" />
           </button>
         )}
-
-        <button
-          onClick={onOpenVault}
-          className="relative px-2.5 h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] text-xs flex items-center gap-1 font-bold active:scale-92 transition-transform hover:border-[var(--accent)] text-white/90"
-          title="Memories & Media Vault 💕"
-        >
-          <span>📸</span>
-          <span className="hidden sm:inline text-[11px]">Vault</span>
-          {photoCount > 0 && (
-            <span className="text-[10px] bg-[var(--accent-dim)] text-[var(--accent)] px-1.5 py-0.2 rounded-full font-extrabold">
-              {photoCount}
-            </span>
-          )}
-        </button>
 
         <button
           onClick={onSendNudge}

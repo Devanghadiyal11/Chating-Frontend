@@ -1575,13 +1575,11 @@ export default function ChatPage() {
                 partnerName={isPartnerOnline ? partnerDisplayName : null}
                 partnerLastSeenTs={isPartnerOnline ? null : partnerLastSeenTs}
                 partnerActivityPattern={isPartnerOnline ? null : partnerActivityPattern}
-                photoCount={photoCount}
                 callActive={webrtc.callState !== "IDLE"}
                 onOpenSidebar={() => setSidebarOpen(true)}
                 onEditCoupleName={() => setAnniversaryModalOpen(true)}
                 onSendNudge={handleSendNudge}
                 onToggleSound={() => setSoundEnabled((prev) => !prev)}
-                onOpenVault={() => setVaultOpen(true)}
                 onStartVideoCall={() => webrtc.initiateCall("video")}
                 onStartVoiceCall={() => webrtc.initiateCall("audio")}
               />
