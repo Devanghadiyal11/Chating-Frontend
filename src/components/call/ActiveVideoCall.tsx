@@ -181,6 +181,7 @@ export function ActiveVideoCall({
       onClick={() => {
         setControlsVisible((v) => !v);
         setEffectsOpen(false);
+        remoteAudioRef.current?.play().catch(() => {});
       }}
     >
       <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />

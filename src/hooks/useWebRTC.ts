@@ -70,18 +70,25 @@ export function useWebRTC({
   const callTypeRef = useRef<CallType>("video");
   const callStateRef = useRef<CallMachineState>("IDLE");
   const isInitiatorRef = useRef<boolean>(false);
+  const isIncomingRef = useRef<boolean>(false);
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const terminalResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const iceRestartAttemptedRef = useRef<boolean>(false);
 
   callStateRef.current = callState;
   callTypeRef.current = callType;
+  isIncomingRef.current = isIncoming;
 
   const clearTimers = useCallback(() => {
     if (ringTimeoutRef.current) {
       clearTimeout(ringTimeoutRef.current);
       ringTimeoutRef.current = null;
+    }
+    if (connectTimeoutRef.current) {
+      clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
     }
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
@@ -203,8 +210,21 @@ export function useWebRTC({
             prev === "CONNECTED" || prev === "RECONNECTING" ? prev : "CONNECTING"
           );
           setConnectionLabel("Connecting...");
+          if (!connectTimeoutRef.current) {
+            connectTimeoutRef.current = setTimeout(() => {
+              if (activeCallIdRef.current === callId && callStateRef.current === "CONNECTING") {
+                setConnectionLabel("Connection failed");
+                signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_timeout" });
+                transitionToTerminal("FAILED", "Connection timed out. Check network.", true);
+              }
+            }, 25_000);
+          }
         } else if (iceState === "connected" || iceState === "completed" || connState === "connected") {
           iceRestartAttemptedRef.current = false;
+          if (connectTimeoutRef.current) {
+            clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = null;
+          }
           if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current);
             reconnectTimeoutRef.current = null;
@@ -455,7 +475,7 @@ export function useWebRTC({
       }
 
       if (type === "call_ringing") {
-        if (callStateRef.current === "CALLING" && !isIncoming) {
+        if (callStateRef.current === "CALLING" && !isIncomingRef.current) {
           setCallState("RINGING");
         }
         return;
@@ -470,6 +490,7 @@ export function useWebRTC({
 
         try {
           const iceServers = await signaling.fetchIceServers();
+          if (activeCallIdRef.current !== callId) return;
           const pc = createPeerConnection(iceServers, callId);
           const stream = media.localStreamRef.current;
           if (stream) {
@@ -489,6 +510,9 @@ export function useWebRTC({
         const pc = pcRef.current;
         if (!pc) return;
         try {
+          if (pc.signalingState !== "stable") {
+            await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
+          }
           await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
           for (const cand of iceQueueRef.current) {
             await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});

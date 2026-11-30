@@ -336,10 +336,17 @@ export default function ChatPage() {
     applyThemeStyle(savedTheme);
 
     if (savedUser && savedToken) {
-      setCurrentUser(savedUser);
-      setSessionToken(savedToken);
-      setCurrentAvatar(savedAv);
-      setIsLoggedIn(true);
+      const lower = savedUser.trim().toLowerCase();
+      if (lower === "him" || lower === "her") {
+        const canonical = lower === "him" ? "Him" : "Her";
+        setCurrentUser(canonical);
+        setSessionToken(savedToken);
+        setCurrentAvatar(savedAv);
+        setIsLoggedIn(true);
+      } else {
+        localStorage.removeItem("couple_user");
+        localStorage.removeItem("couple_token");
+      }
     }
 
     const onOnline = () => setConnectionStatus("reconnecting");

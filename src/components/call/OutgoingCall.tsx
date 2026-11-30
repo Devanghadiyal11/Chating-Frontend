@@ -27,6 +27,7 @@ export function OutgoingCall({
   useEffect(() => {
     if (videoRef.current && localStream && callType === "video") {
       videoRef.current.srcObject = localStream;
+      videoRef.current.play().catch(() => {});
     }
   }, [localStream, callType]);
 

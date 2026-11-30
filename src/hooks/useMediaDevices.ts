@@ -113,18 +113,50 @@ export function useMediaDevices() {
         }
       }
 
-      // Video call: request audio + video
+      // Video call: request audio + video with graceful fallbacks for devices/webcams
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraints,
-          video: {
-            facingMode: facing,
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: audioConstraints,
+            video: {
+              facingMode: facing,
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+          });
+        } catch (primaryErr) {
+          const primaryName = primaryErr instanceof DOMException ? primaryErr.name : "";
+          if (primaryName === "NotAllowedError" || primaryName === "PermissionDeniedError") {
+            throw primaryErr;
+          }
+          // Fallback 1: relaxed constraints (works on desktop webcams & older Android/iOS)
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: audioConstraints,
+              video: true,
+            });
+          } catch (relaxedErr) {
+            const relaxedName = relaxedErr instanceof DOMException ? relaxedErr.name : "";
+            if (relaxedName === "NotAllowedError" || relaxedName === "PermissionDeniedError") {
+              throw relaxedErr;
+            }
+            // Fallback 2: video-only if device has no microphone
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: true,
+              });
+            } catch {
+              throw primaryErr;
+            }
+          }
+        }
+
+        const hasAudio = stream.getAudioTracks().length > 0;
+        const hasVideo = stream.getVideoTracks().length > 0;
         stream.getAudioTracks().forEach((t) => {
-          t.enabled = false; // Mute microphone by default on video calls
+          t.enabled = true;
         });
         stream.getTracks().forEach((t) => {
           t.onended = () => {
@@ -134,8 +166,8 @@ export function useMediaDevices() {
         });
         localStreamRef.current = stream;
         setLocalStream(stream);
-        setIsMuted(true);
-        setIsVideoOff(false);
+        setIsMuted(!hasAudio);
+        setIsVideoOff(!hasVideo);
         setFacingMode(facing);
         refreshAudioOutputs();
         return stream;
