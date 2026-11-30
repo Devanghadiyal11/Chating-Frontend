@@ -239,6 +239,8 @@ export default function ChatPage() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const maxEventSeqRef = useRef<number>(0);
+  const hasLoadedInitialHistoryRef = useRef<boolean>(false);
+  const lastActivityPatternFetchRef = useRef<number>(0);
   const processedEventIdsRef = useRef<Set<string>>(new Set());
   const connectTimeRef = useRef<number>(0);
 
@@ -609,47 +611,6 @@ export default function ChatPage() {
     } catch {}
   }, [processEvent, updateClearBoundary]);
 
-  // Part 1: Reload Chat Messages & Reactions (Runs every 5s at offset 0s)
-  const syncMessages = useCallback(async () => {
-    const user = currentUserRef.current;
-    const token = sessionTokenRef.current;
-    if (!user) return;
-
-    try {
-      const url = `${API_BASE}/api/messages?username=${encodeURIComponent(user)}`;
-      const res = await fetch(url, { headers: getAuthHeaders(token) });
-      if (res.ok) {
-        const data = await res.json();
-        const serverClearSeq = Number(data.cleared_before_seq) || 0;
-        const serverClearMs = Number(data.cleared_at_ms) || 0;
-        if (serverClearSeq > 0 || serverClearMs > 0) {
-          updateClearBoundary(serverClearSeq, serverClearMs);
-        }
-
-        let incoming: ChatMessage[] = (data.messages || []).filter(
-          (m: ChatMessage) => Boolean(m.isDeletedForEveryone || m.content?.trim() || m.image || m.audio)
-        );
-        const incomingIds = new Set(incoming.map((m) => m.id));
-        if (incoming.length > 0) {
-          incoming = await decryptMessages(incoming);
-          incoming.forEach((m) => {
-            if (!m.isDeletedForEveryone && m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
-              sendAck(m.id, "delivered");
-            }
-          });
-          setMessages((prev) => {
-            const pruned = prev.filter((m) => m.status === "pending" || incomingIds.has(m.id));
-            return mergeMessages(pruned, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current, user);
-          });
-        } else {
-          setMessages((prev) =>
-            prev.filter((m) => m.status === "pending" && !clearedAtMsRef.current)
-          );
-        }
-      }
-    } catch {}
-  }, [sendAck, updateClearBoundary]);
-
   // Part 2: Reload Partner Presence (Runs every 5s at offset 1s)
   const syncPresence = useCallback(async () => {
     const user = currentUserRef.current;
@@ -680,16 +641,20 @@ export default function ChatPage() {
         }
       }
 
-      // Fetch partner's activity pattern (which time of day they're usually online)
-      const partnerKey = user.toLowerCase() === "him" ? "Her" : "Him";
-      const apRes = await fetch(`${API_BASE}/api/activity-pattern?username=${encodeURIComponent(partnerKey)}`, {
-        headers: getAuthHeaders(token),
-      });
-      if (apRes.ok) {
-        const apData = await apRes.json();
-        const pattern = apData.patterns?.[partnerKey];
-        if (pattern?.label) {
-          setPartnerActivityPattern({ label: pattern.label, emoji: pattern.emoji });
+      // Fetch partner's activity pattern at most once every 5 minutes
+      const nowMs = Date.now();
+      if (nowMs - lastActivityPatternFetchRef.current > 300_000) {
+        lastActivityPatternFetchRef.current = nowMs;
+        const partnerKey = user.toLowerCase() === "him" ? "Her" : "Him";
+        const apRes = await fetch(`${API_BASE}/api/activity-pattern?username=${encodeURIComponent(partnerKey)}`, {
+          headers: getAuthHeaders(token),
+        });
+        if (apRes.ok) {
+          const apData = await apRes.json();
+          const pattern = apData.patterns?.[partnerKey];
+          if (pattern?.label) {
+            setPartnerActivityPattern({ label: pattern.label, emoji: pattern.emoji });
+          }
         }
       }
     } catch {}
@@ -729,11 +694,13 @@ export default function ChatPage() {
       const url = `${API_BASE}/api/messages?username=${encodeURIComponent(user)}`;
       const res = await fetch(url, { headers: getAuthHeaders(token) });
       if (res.ok) {
+        hasLoadedInitialHistoryRef.current = true;
         const data = await res.json();
         const serverClearSeq = Number(data.cleared_before_seq) || 0;
         const serverClearMs = Number(data.cleared_at_ms) || 0;
         if (serverClearSeq > 0 || serverClearMs > 0) {
           updateClearBoundary(serverClearSeq, serverClearMs);
+          maxEventSeqRef.current = Math.max(maxEventSeqRef.current, serverClearSeq);
         }
 
         let incoming: ChatMessage[] = (data.messages || []).filter(
@@ -741,6 +708,13 @@ export default function ChatPage() {
         );
         const incomingIds = new Set(incoming.map((m) => m.id));
         if (incoming.length > 0) {
+          let maxMsgSeq = maxEventSeqRef.current;
+          for (const m of incoming) {
+            const s = Number(m.seq) || 0;
+            if (s > maxMsgSeq) maxMsgSeq = s;
+          }
+          maxEventSeqRef.current = maxMsgSeq;
+
           incoming = await decryptMessages(incoming);
           incoming.forEach((m) => {
             if (!m.isDeletedForEveryone && m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
@@ -761,6 +735,16 @@ export default function ChatPage() {
   }, [sendAck, updateClearBoundary]);
 
   const loadSettings = syncSettings;
+
+  // Incremental catch-up sync (never re-fetches full history once loaded)
+  const syncMessages = useCallback(async () => {
+    if (!currentUserRef.current) return;
+    if (!hasLoadedInitialHistoryRef.current) {
+      await loadHistory();
+      return;
+    }
+    await syncMissedEvents();
+  }, [loadHistory, syncMissedEvents]);
 
   // Flush Outgoing Offline IndexedDB Queue
   const flushQueue = useCallback(async () => {
@@ -822,8 +806,11 @@ export default function ChatPage() {
         setConnectionStatus("connected");
         fetch(`${API_BASE}/api/purge_dummies`).catch(() => {});
         flushQueue();
-        loadHistory();
-        syncMissedEvents();
+        if (!hasLoadedInitialHistoryRef.current) {
+          loadHistory();
+        } else {
+          syncMissedEvents();
+        }
         loadSettings();
 
         heartbeat = setInterval(() => {
@@ -1053,41 +1040,43 @@ export default function ChatPage() {
     loadHistory();
     syncPresence();
 
-    // Dedicated 3-Second Reload: "In Our Space" partner presence reloads every 3 seconds
+    // Fallback Presence Sync: WebSocket pushes partner_online/offline/users_update in real time;
+    // poll HTTP only every 30s when WS is disconnected (or every 60s as a lightweight fallback)
+    let presenceTick = 0;
     const presenceInterval = setInterval(() => {
-      syncPresence();
-    }, 3000);
+      presenceTick++;
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+      if (!wsOpen || presenceTick % 2 === 0) {
+        syncPresence();
+      }
+    }, 30000);
 
-    // Staggered 5-Second Dispatcher: Reloads other parts of the app every 5 seconds, but NOT at the same time
+    // Fallback Dispatcher: relies on WebSocket when connected; polls incremental endpoints only when needed
     let tick = 0;
     const staggeredInterval = setInterval(() => {
-      const phase = tick % 5;
+      const phase = tick % 12;
       tick++;
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
 
-      switch (phase) {
-        case 0:
-          // Part 1: Reload Chat Messages & Reactions (runs at t = 0s, 5s, 10s...)
-          syncMessages();
-          break;
-        case 1:
-          // Part 2: Heartbeat Ping / WebSocket Health
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: "ping" }));
-          }
-          break;
-        case 2:
-          // Part 3: Reload Couple Settings, Days Counter & Synced Theme (runs at t = 2s, 7s, 12s...)
-          syncSettings();
-          break;
-        case 3:
-          // Part 4: Reload Connection Health & Queue Flush (runs at t = 3s, 8s, 13s...)
-          flushQueue();
-          break;
-        case 4:
-          // Part 5: Smooth network breathing room (runs at t = 4s, 9s, 14s...)
-          break;
+      if (!wsOpen) {
+        // When WebSocket is disconnected, run incremental catch-up & queue flush every 5s
+        if (phase % 2 === 0) syncMessages();
+        else flushQueue();
+        return;
       }
-    }, 1000);
+
+      // When WebSocket is healthy:
+      // - Heartbeat every 15s (every 3rd 5s tick)
+      // - Incremental event/settings safety-net sync every 60s (phase === 0)
+      if (phase % 3 === 1) {
+        wsRef.current?.send(JSON.stringify({ type: "ping" }));
+      } else if (phase === 0) {
+        syncMessages();
+        syncSettings();
+      } else if (phase === 6) {
+        flushQueue();
+      }
+    }, 5000);
 
     return () => {
       isCleanedUp = true;
