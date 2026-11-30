@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, MoreVertical, Reply, Pencil, Trash2, Check, X, Ban, Loader2 } from "lucide-react";
 import { ChatMessage, DeliveryStatus } from "@/lib/types";
 import { burstHearts } from "@/lib/audio";
 
@@ -10,7 +10,8 @@ interface MessageListProps {
   currentUser: string;
   partnerName?: string | null;
   onToggleReaction: (msgId: string, emoji: string) => void;
-  onDeleteMessage: (msgId: string) => void;
+  onDeleteMessage: (msg: ChatMessage) => void;
+  onEditMessage: (msgId: string, newContent: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenPhoto: (src: string, sender: string, time: string) => void;
   onReplyMessage?: (msg: ChatMessage) => void;
 }
@@ -40,12 +41,14 @@ function WhatsAppReplyIcon({ active }: { active: boolean }) {
 interface SwipeableBubbleProps {
   children: React.ReactNode;
   onReply?: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
   className?: string;
   onClick?: () => void;
   isMine: boolean;
 }
 
-function SwipeableBubble({ children, onReply, className, onClick, isMine }: SwipeableBubbleProps) {
+function SwipeableBubble({ children, onReply, onLongPress, disabled = false, className, onClick, isMine }: SwipeableBubbleProps) {
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isReady, setIsReady] = useState(false);
@@ -56,24 +59,59 @@ function SwipeableBubble({ children, onReply, className, onClick, isMine }: Swip
   const hasTriggeredRef = useRef(false);
   const isPointerDownRef = useRef(false);
   const pointerIdRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   const THRESHOLD = 38;
   const MAX_PULL = 68;
 
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearLongPress();
+  }, [clearLongPress]);
+
   const onStart = (clientX: number, clientY: number, pointerId?: number) => {
+    if (disabled) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
     isHorizontalRef.current = null;
     hasTriggeredRef.current = false;
+    longPressTriggeredRef.current = false;
     isPointerDownRef.current = true;
     if (pointerId !== undefined) pointerIdRef.current = pointerId;
+
+    if (onLongPress) {
+      clearLongPress();
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTriggeredRef.current = true;
+        isPointerDownRef.current = false;
+        setSwipeOffset(0);
+        setIsDragging(false);
+        if (typeof navigator !== "undefined" && navigator.vibrate) {
+          try {
+            navigator.vibrate(18);
+          } catch {}
+        }
+        onLongPress();
+      }, 480);
+    }
   };
 
   const onMove = (clientX: number, clientY: number, e?: any) => {
-    if (!isPointerDownRef.current) return;
+    if (!isPointerDownRef.current || disabled) return;
 
     const diffX = clientX - startXRef.current;
     const diffY = clientY - startYRef.current;
+
+    if (Math.abs(diffX) > 10 || Math.abs(diffY) > 10) {
+      clearLongPress();
+    }
 
     // Detect gesture direction
     if (isHorizontalRef.current === null) {
@@ -115,11 +153,12 @@ function SwipeableBubble({ children, onReply, className, onClick, isMine }: Swip
   };
 
   const onEnd = () => {
+    clearLongPress();
     if (!isPointerDownRef.current) return;
     isPointerDownRef.current = false;
     setIsDragging(false);
 
-    if (swipeOffset >= THRESHOLD && onReply) {
+    if (!disabled && swipeOffset >= THRESHOLD && onReply) {
       onReply();
     }
 
@@ -132,8 +171,8 @@ function SwipeableBubble({ children, onReply, className, onClick, isMine }: Swip
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button, a")) return;
+    if (disabled || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, a, textarea, input")) return;
 
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -195,18 +234,23 @@ function SwipeableBubble({ children, onReply, className, onClick, isMine }: Swip
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onClick={(e) => {
-          if (hasTriggeredRef.current || swipeOffset > 6) {
+          if (disabled || longPressTriggeredRef.current || hasTriggeredRef.current || swipeOffset > 6) {
             e.stopPropagation();
             return;
           }
           onClick?.();
+        }}
+        onContextMenu={(e) => {
+          if (!disabled && onLongPress) {
+            e.preventDefault();
+          }
         }}
         className={className}
         style={{
           transform: `translateX(${swipeOffset}px)`,
           transition: isDragging ? "none" : "transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
           touchAction: "pan-y",
-          cursor: "grab",
+          cursor: disabled ? "default" : "grab",
         }}
       >
         {children}
@@ -221,6 +265,7 @@ export const MessageList = React.memo(function MessageList({
   partnerName = null,
   onToggleReaction,
   onDeleteMessage,
+  onEditMessage,
   onOpenPhoto,
   onReplyMessage,
 }: MessageListProps) {
@@ -236,9 +281,70 @@ export const MessageList = React.memo(function MessageList({
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const lastTapRef = useRef<number>(0);
 
+  // Contextual Menu & Inline Editing State
+  const [menuMsgId, setMenuMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  useEffect(() => {
+    if (!menuMsgId) return;
+    const handleClose = () => setMenuMsgId(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuMsgId(null);
+    };
+    window.addEventListener("click", handleClose);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("click", handleClose);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [menuMsgId]);
+
+  const startEditing = useCallback((msg: ChatMessage) => {
+    setMenuMsgId(null);
+    setEditingMsgId(msg.id);
+    setEditDraft(msg.content || "");
+    setEditError(null);
+    setIsSavingEdit(false);
+  }, []);
+
+  const cancelEditing = useCallback(() => {
+    setEditingMsgId(null);
+    setEditDraft("");
+    setEditError(null);
+    setIsSavingEdit(false);
+  }, []);
+
+  const saveEdit = useCallback(
+    async (msgId: string) => {
+      const trimmed = editDraft.trim();
+      if (!trimmed) {
+        setEditError("Message cannot be empty");
+        return;
+      }
+      if (isSavingEdit) return;
+      setIsSavingEdit(true);
+      setEditError(null);
+      const res = await onEditMessage(msgId, trimmed);
+      if (res.ok) {
+        setEditingMsgId(null);
+        setEditDraft("");
+        setIsSavingEdit(false);
+      } else {
+        setIsSavingEdit(false);
+        setEditError(res.error || "Failed to save edit");
+      }
+    },
+    [editDraft, isSavingEdit, onEditMessage]
+  );
+
   // Filter valid messages to prevent empty bubbles (memoized for performance)
   const validMessages = React.useMemo(() => {
-    return messages.filter((msg) => Boolean(msg.content?.trim() || msg.image || msg.audio));
+    return messages.filter((msg) =>
+      Boolean(msg.isDeletedForEveryone || msg.content?.trim() || msg.image || msg.audio)
+    );
   }, [messages]);
 
   useEffect(() => {
@@ -503,10 +609,22 @@ export const MessageList = React.memo(function MessageList({
                     </div>
                   )}
 
-                  {/* Content Bubble with Native Swipe-to-Reply */}
+                  {/* Content Bubble with Native Swipe-to-Reply & Mobile Long-Press */}
+                  {(() => {
+                    const isDeleted = Boolean(msg.isDeletedForEveryone);
+                    const isEditing = editingMsgId === msg.id;
+                    const canEdit = isMine && !isDeleted && !msg.image && !msg.audio && msg.type === "chat";
+                    const canDelete = isMine && !isDeleted;
+                    const isMenuOpen = menuMsgId === msg.id;
+
+                    return (
                   <SwipeableBubble
                     onReply={() => onReplyMessage?.(msg)}
-                    onClick={() => handleBubbleClick(msg.id)}
+                    onLongPress={() => setMenuMsgId(msg.id)}
+                    disabled={isDeleted || isEditing}
+                    onClick={() => {
+                      if (!isDeleted && !isEditing) handleBubbleClick(msg.id);
+                    }}
                     isMine={isMine}
                     className={`relative group px-3.5 py-2 shadow-sm text-sm sm:text-[15px] leading-relaxed break-words select-text ${bubbleCorners} ${
                       isMine
@@ -514,89 +632,160 @@ export const MessageList = React.memo(function MessageList({
                         : "bg-[var(--theirs-bg)] text-[var(--theirs-text)] border border-[var(--border)]"
                     }`}
                   >
-                    {/* Replied Quote */}
-                    {msg.reply_to && (
-                      <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[var(--accent)] text-xs text-left max-w-full">
-                        <div className="font-bold text-[var(--accent)] text-[11px] truncate">
-                          {msg.reply_to.sender}
-                        </div>
-                        <div className="text-white/80 truncate text-[11px]">
-                          {msg.reply_to.content ||
-                            (msg.reply_to.type === "image"
-                              ? "📷 Live Moment"
-                              : msg.reply_to.type === "audio"
-                              ? "🎙️ Voice Note"
-                              : "Message")}
-                        </div>
+                    {isDeleted ? (
+                      <div className="flex items-center gap-1.5 italic opacity-70 text-xs sm:text-sm py-0.5">
+                        <Ban className="w-3.5 h-3.5 shrink-0" />
+                        <span>This message was deleted</span>
                       </div>
-                    )}
-
-                    {/* Photo with Photo-Shield */}
-                    {msg.image && (
+                    ) : isEditing ? (
                       <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenPhoto(msg.image!, msg.sender, formatTime(timeMs));
-                        }}
-                        className="relative overflow-hidden rounded-xl border border-white/10 mb-1.5 max-w-[260px] max-h-[220px] cursor-pointer"
-                        onContextMenu={(e) => e.preventDefault()}
+                        className="flex flex-col gap-2 min-w-[200px] sm:min-w-[260px]"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[10px] text-white font-bold flex items-center gap-1 z-10">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                          Live Moment
-                        </div>
-                        <img
-                          src={msg.image}
-                          alt="Moment"
-                          className="w-full h-full object-cover pointer-events-none"
-                          draggable={false}
-                        />
-                        <div className="photo-shield" />
-                      </div>
-                    )}
-
-                    {/* Audio Note */}
-                    {msg.audio && (
-                      <div className="flex items-center gap-3 py-1 min-w-[180px]">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleAudio(msg.id, msg.audio!);
+                        <textarea
+                          value={editDraft}
+                          onChange={(e) => {
+                            setEditDraft(e.target.value);
+                            if (editError) setEditError(null);
                           }}
-                          className="w-8 h-8 rounded-full bg-white/20 text-white flex items-center justify-center text-xs font-bold active:scale-95 transition-transform shrink-0"
-                        >
-                          {playingAudioId === msg.id ? "⏸" : "▶"}
-                        </button>
-                        <div className="flex flex-col flex-1">
-                          <div className="flex items-center gap-1 h-3">
-                            <span className="w-1 bg-white/70 h-2 rounded-full animate-pulse"></span>
-                            <span className="w-1 bg-white/90 h-3 rounded-full animate-pulse"></span>
-                            <span className="w-1 bg-white/60 h-1.5 rounded-full animate-pulse"></span>
-                            <span className="w-1 bg-white h-3 rounded-full animate-pulse"></span>
-                            <span className="w-1 bg-white/80 h-2 rounded-full animate-pulse"></span>
-                          </div>
-                          <span className="text-[10px] opacity-80 mt-1">
-                            🎙️ Voice Note {msg.audio_duration ? `• ${msg.audio_duration}s` : ""}
-                          </span>
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              saveEdit(msg.id);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              cancelEditing();
+                            }
+                          }}
+                          rows={2}
+                          autoFocus
+                          disabled={isSavingEdit}
+                          className="w-full rounded-xl bg-black/25 border border-white/20 px-2.5 py-1.5 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-[var(--accent)] resize-none"
+                          placeholder="Edit message..."
+                        />
+                        {editError && (
+                          <div className="text-[11px] text-red-300 font-medium">{editError}</div>
+                        )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isSavingEdit}
+                            onClick={cancelEditing}
+                            className="px-2.5 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-xs font-semibold flex items-center gap-1 transition-colors disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSavingEdit}
+                            onClick={() => saveEdit(msg.id)}
+                            className="px-2.5 py-1 rounded-lg bg-[var(--accent)] hover:opacity-90 text-white text-xs font-bold flex items-center gap-1 transition-opacity disabled:opacity-50"
+                          >
+                            {isSavingEdit ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" />
+                            )}
+                            Save
+                          </button>
                         </div>
                       </div>
+                    ) : (
+                      <>
+                        {/* Replied Quote */}
+                        {msg.reply_to && (
+                          <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[var(--accent)] text-xs text-left max-w-full">
+                            <div className="font-bold text-[var(--accent)] text-[11px] truncate">
+                              {msg.reply_to.sender}
+                            </div>
+                            <div className="text-white/80 truncate text-[11px]">
+                              {msg.reply_to.content ||
+                                (msg.reply_to.type === "image"
+                                  ? "📷 Live Moment"
+                                  : msg.reply_to.type === "audio"
+                                  ? "🎙️ Voice Note"
+                                  : "Message")}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Photo with Photo-Shield */}
+                        {msg.image && (
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenPhoto(msg.image!, msg.sender, formatTime(timeMs));
+                            }}
+                            className="relative overflow-hidden rounded-xl border border-white/10 mb-1.5 max-w-[260px] max-h-[220px] cursor-pointer"
+                            onContextMenu={(e) => e.preventDefault()}
+                          >
+                            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[10px] text-white font-bold flex items-center gap-1 z-10">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                              Live Moment
+                            </div>
+                            <img
+                              src={msg.image}
+                              alt="Moment"
+                              className="w-full h-full object-cover pointer-events-none"
+                              draggable={false}
+                            />
+                            <div className="photo-shield" />
+                          </div>
+                        )}
+
+                        {/* Audio Note */}
+                        {msg.audio && (
+                          <div className="flex items-center gap-3 py-1 min-w-[180px]">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleAudio(msg.id, msg.audio!);
+                              }}
+                              className="w-8 h-8 rounded-full bg-white/20 text-white flex items-center justify-center text-xs font-bold active:scale-95 transition-transform shrink-0"
+                            >
+                              {playingAudioId === msg.id ? "⏸" : "▶"}
+                            </button>
+                            <div className="flex flex-col flex-1">
+                              <div className="flex items-center gap-1 h-3">
+                                <span className="w-1 bg-white/70 h-2 rounded-full animate-pulse"></span>
+                                <span className="w-1 bg-white/90 h-3 rounded-full animate-pulse"></span>
+                                <span className="w-1 bg-white/60 h-1.5 rounded-full animate-pulse"></span>
+                                <span className="w-1 bg-white h-3 rounded-full animate-pulse"></span>
+                                <span className="w-1 bg-white/80 h-2 rounded-full animate-pulse"></span>
+                              </div>
+                              <span className="text-[10px] opacity-80 mt-1">
+                                🎙️ Voice Note {msg.audio_duration ? `• ${msg.audio_duration}s` : ""}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Text Content */}
+                        {hasText && (
+                          <div className="whitespace-pre-wrap leading-relaxed">
+                            {msg.content!.trim()}
+                          </div>
+                        )}
+                      </>
                     )}
 
-                    {/* Text Content */}
-                    {hasText && (
-                      <div className="whitespace-pre-wrap leading-relaxed">
-                        {msg.content!.trim()}
-                      </div>
-                    )}
-
-                    {/* Integrated Time & Delivery Ticks beside message */}
+                    {/* Integrated Time, Edited Label & Delivery Ticks beside message */}
                     <div
                       className={`flex items-center gap-1 text-[10px] select-none mt-1 ${
                         isMine ? "justify-end text-white/70" : "justify-end text-[var(--text-sub)]"
                       }`}
                     >
+                      {msg.isEdited && !isDeleted && (
+                        <span
+                          className="italic opacity-80 mr-0.5"
+                          title={msg.updatedAt ? `Edited ${new Date(msg.updatedAt).toLocaleString()}` : "Edited"}
+                        >
+                          Edited
+                        </span>
+                      )}
                       <span>{formatTime(timeMs)}</span>
-                      {isMine && (
+                      {isMine && !isDeleted && (
                         <span
                           className={`text-[10px] font-bold tracking-tighter ${
                             msg.status === "seen"
@@ -612,50 +801,93 @@ export const MessageList = React.memo(function MessageList({
                       )}
                     </div>
 
-                    {/* Hover Quick Actions */}
-                    <div className="absolute -top-3 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--bg-card)] border border-[var(--border)] rounded-full px-1.5 py-0.5 shadow-lg flex items-center gap-1.5 text-xs z-10">
+                    {/* Desktop Three-Dot Menu Trigger */}
+                    {!isDeleted && !isEditing && (
                       <button
-                        onClick={() => onReplyMessage?.(msg)}
-                        title="Reply"
-                        className="hover:scale-125 transition-transform text-white/90"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuMsgId((prev) => (prev === msg.id ? null : msg.id));
+                        }}
+                        aria-label="Message actions"
+                        className={`hidden sm:flex items-center justify-center w-6 h-6 rounded-full bg-[var(--bg-card)]/95 border border-[var(--border)] text-[var(--text-sub)] hover:text-[var(--text-main)] shadow-md transition-opacity absolute -top-2.5 ${
+                          isMine ? "-left-2.5" : "-right-2.5"
+                        } ${isMenuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"} z-20`}
                       >
-                        ↩️
+                        <MoreVertical className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        onClick={() => onToggleReaction(msg.id, "❤️")}
-                        className="hover:scale-125 transition-transform"
+                    )}
+
+                    {/* WhatsApp-Style Contextual Menu */}
+                    {isMenuOpen && !isDeleted && !isEditing && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`absolute bottom-full mb-2 ${
+                          isMine ? "right-0" : "left-0"
+                        } z-30 min-w-[176px] bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 text-[var(--text-main)]`}
                       >
-                        ❤️
-                      </button>
-                      <button
-                        onClick={() => onToggleReaction(msg.id, "🥰")}
-                        className="hover:scale-125 transition-transform"
-                      >
-                        🥰
-                      </button>
-                      <button
-                        onClick={() => onToggleReaction(msg.id, "😂")}
-                        className="hover:scale-125 transition-transform"
-                      >
-                        😂
-                      </button>
-                      <button
-                        onClick={() => onToggleReaction(msg.id, "🥺")}
-                        className="hover:scale-125 transition-transform"
-                      >
-                        🥺
-                      </button>
-                      <button
-                        onClick={() => onDeleteMessage(msg.id)}
-                        className="hover:scale-125 transition-transform pl-1 text-red-400"
-                      >
-                        🗑️
-                      </button>
-                    </div>
+                        {/* Quick Reactions */}
+                        <div className="flex items-center justify-between px-2 py-1.5 border-b border-[var(--border)] mb-0.5">
+                          {["❤️", "🥰", "😂", "🥺"].map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => {
+                                onToggleReaction(msg.id, emoji);
+                                setMenuMsgId(null);
+                              }}
+                              className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-base hover:scale-125 transition-transform"
+                              title={`React ${emoji}`}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuMsgId(null);
+                            onReplyMessage?.(msg);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 transition-colors text-left"
+                        >
+                          <Reply className="w-3.5 h-3.5 text-[var(--text-sub)]" />
+                          <span>Reply</span>
+                        </button>
+
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => startEditing(msg)}
+                            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 transition-colors text-left"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuMsgId(null);
+                              onDeleteMessage(msg);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-red-400 hover:bg-red-500/15 transition-colors text-left"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </SwipeableBubble>
+                    );
+                  })()}
 
                   {/* Reactions Pill Display */}
-                  {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                  {!msg.isDeletedForEveryone && msg.reactions && Object.keys(msg.reactions).length > 0 && (
                     <div
                       className={`flex flex-wrap gap-1 mt-1 px-1 ${
                         isMine ? "justify-end" : "justify-start"

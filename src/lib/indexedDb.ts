@@ -70,6 +70,30 @@ export async function removePendingMessage(clientMessageId: string): Promise<voi
   }
 }
 
+export async function updatePendingMessageContent(clientMessageId: string, content: string): Promise<void> {
+  try {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(clientMessageId);
+      getReq.onsuccess = () => {
+        const item = getReq.result as PendingMessage | undefined;
+        if (!item) {
+          resolve();
+          return;
+        }
+        const putReq = store.put({ ...item, content });
+        putReq.onsuccess = () => resolve();
+        putReq.onerror = () => reject(putReq.error);
+      };
+      getReq.onerror = () => reject(getReq.error);
+    });
+  } catch (err) {
+    console.warn("[IndexedDB] Could not update pending message:", err);
+  }
+}
+
 export async function clearPendingMessages(): Promise<void> {
   try {
     const db = await openDB();

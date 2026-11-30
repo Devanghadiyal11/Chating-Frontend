@@ -20,6 +20,11 @@ export interface ChatMessage {
   created_at?: string | number;
   status?: DeliveryStatus;
   reactions?: Record<string, string[]>;
+  isEdited?: boolean;
+  updatedAt?: string;
+  deletedFor?: string[];
+  isDeletedForEveryone?: boolean;
+  deletedAt?: string;
 }
 
 export interface PendingMessage {

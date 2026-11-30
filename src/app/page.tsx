@@ -12,6 +12,7 @@ import {
   savePendingMessage,
   getPendingMessages,
   removePendingMessage,
+  updatePendingMessageContent,
   clearPendingMessages,
 } from "@/lib/indexedDb";
 import { encryptPhoto, decryptPhoto, decryptMessages } from "@/lib/crypto";
@@ -34,6 +35,7 @@ import { PhotoLightboxModal } from "@/components/modals/PhotoLightboxModal";
 import { AnniversaryModal } from "@/components/modals/AnniversaryModal";
 import { LoginModal } from "@/components/modals/LoginModal";
 import { ClearConfirmModal } from "@/components/modals/ClearConfirmModal";
+import { DeleteMessageModal, DeleteMode } from "@/components/modals/DeleteMessageModal";
 import { MediaVaultModal } from "@/components/modals/MediaVaultModal";
 
 // Helper: Determine if two message representations refer to the exact same message
@@ -71,10 +73,15 @@ function mergeMessages(
   current: ChatMessage[],
   incoming: ChatMessage[],
   clearedBeforeSeq: number = 0,
-  clearedAtMs: number = 0
+  clearedAtMs: number = 0,
+  currentUser: string = ""
 ): ChatMessage[] {
+  const userLower = currentUser.trim().toLowerCase();
   const isPostClear = (m: ChatMessage) => {
-    if (!Boolean(m.content?.trim() || m.image || m.audio)) return false;
+    if (userLower && Array.isArray(m.deletedFor) && m.deletedFor.some((u) => u.toLowerCase() === userLower)) {
+      return false;
+    }
+    if (!Boolean(m.isDeletedForEveryone || m.content?.trim() || m.image || m.audio)) return false;
     const mSeq = Number(m.seq) || 0;
     const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
     if (clearedBeforeSeq > 0 && mSeq > 0 && mSeq <= clearedBeforeSeq) return false;
@@ -104,25 +111,44 @@ function mergeMessages(
 
     if (existingIndex !== -1 && existingIndex < result.length) {
       const existing = result[existingIndex];
-      const merged: ChatMessage = {
-        ...existing,
-        ...item,
-        // Preserve decrypted photo if incoming item has encrypted or missing photo
-        image:
-          existing.image && !existing.image.startsWith("enc:v1:") && (!item.image || item.image.startsWith("enc:v1:"))
-            ? existing.image
-            : item.image || existing.image,
-        // Preserve existing datetime if incoming lacks it
-        datetime: item.datetime || existing.datetime,
-        created_at: item.created_at || existing.created_at,
-        status:
-          item.status === "seen" || existing.status === "seen"
-            ? "seen"
-            : item.status === "delivered" || existing.status === "delivered"
-            ? "delivered"
-            : item.status || existing.status,
-        reactions: { ...existing.reactions, ...item.reactions },
-      };
+      const isDeleted = Boolean(item.isDeletedForEveryone || existing.isDeletedForEveryone);
+      const merged: ChatMessage = isDeleted
+        ? {
+            ...existing,
+            ...item,
+            isDeletedForEveryone: true,
+            deletedAt: item.deletedAt || existing.deletedAt,
+            content: "",
+            image: null,
+            audio: null,
+            audio_duration: undefined,
+            reactions: {},
+            isEdited: false,
+            type: "chat",
+            datetime: item.datetime || existing.datetime,
+            created_at: item.created_at || existing.created_at,
+          }
+        : {
+            ...existing,
+            ...item,
+            // Preserve decrypted photo if incoming item has encrypted or missing photo
+            image:
+              existing.image && !existing.image.startsWith("enc:v1:") && (!item.image || item.image.startsWith("enc:v1:"))
+                ? existing.image
+                : item.image || existing.image,
+            // Preserve existing datetime if incoming lacks it
+            datetime: item.datetime || existing.datetime,
+            created_at: item.created_at || existing.created_at,
+            isEdited: Boolean(item.isEdited || existing.isEdited),
+            updatedAt: item.updatedAt || existing.updatedAt,
+            status:
+              item.status === "seen" || existing.status === "seen"
+                ? "seen"
+                : item.status === "delivered" || existing.status === "delivered"
+                ? "delivered"
+                : item.status || existing.status,
+            reactions: { ...existing.reactions, ...item.reactions },
+          };
       result[existingIndex] = merged;
       if (merged.id) map.set(merged.id, existingIndex);
       if (merged.clientMessageId) map.set(merged.clientMessageId, existingIndex);
@@ -182,6 +208,7 @@ export default function ChatPage() {
   const [activePhoto, setActivePhoto] = useState<{ src: string; sender: string; time: string } | null>(null);
   const [anniversaryModalOpen, setAnniversaryModalOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [deleteTargetMsg, setDeleteTargetMsg] = useState<ChatMessage | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
 
   // Connection & Offline Queue
@@ -380,7 +407,13 @@ export default function ChatPage() {
       case "message.created": {
         const chatItem: ChatMessage = payload as ChatMessage;
         if (!chatItem?.id) break;
-        if (!chatItem.content?.trim() && !chatItem.image && !chatItem.audio) break;
+        if (!chatItem.isDeletedForEveryone && !chatItem.content?.trim() && !chatItem.image && !chatItem.audio) break;
+        if (
+          Array.isArray(chatItem.deletedFor) &&
+          chatItem.deletedFor.some((u) => u.toLowerCase() === currentUserRef.current.toLowerCase())
+        ) {
+          break;
+        }
 
         const mSeq = Number(chatItem.seq) || 0;
         const mTime = Number(chatItem.time_ms) || getMessageDatetimeMs(chatItem);
@@ -393,11 +426,13 @@ export default function ChatPage() {
           if (itemSeq > 0 && itemSeq <= clearedBeforeSeqRef.current) return;
           if (itemTime > 0 && itemTime <= clearedAtMsRef.current) return;
 
-          setMessages((prev) => mergeMessages(prev, [item], clearedBeforeSeqRef.current, clearedAtMsRef.current));
+          setMessages((prev) =>
+            mergeMessages(prev, [item], clearedBeforeSeqRef.current, clearedAtMsRef.current, currentUserRef.current)
+          );
           if (item.clientMessageId) {
             removePendingMessage(item.clientMessageId).then(() => refreshPendingCount());
           }
-          if (actorId.toLowerCase() !== currentUserRef.current.toLowerCase() && isLive) {
+          if (!item.isDeletedForEveryone && actorId.toLowerCase() !== currentUserRef.current.toLowerCase() && isLive) {
             sendAck(item.id, "delivered");
             playMessageChime(soundEnabledRef.current);
           }
@@ -466,6 +501,65 @@ export default function ChatPage() {
         break;
       }
 
+      case "message.edited": {
+        const targetId = payload?.msg_id || payload?.id;
+        if (targetId && typeof payload?.content === "string") {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId || m.clientMessageId === targetId
+                ? {
+                    ...m,
+                    content: payload.content,
+                    isEdited: true,
+                    updatedAt: payload.updatedAt || new Date().toISOString(),
+                  }
+                : m
+            )
+          );
+          updatePendingMessageContent(targetId, payload.content).catch(() => {});
+        }
+        break;
+      }
+
+      case "message.deleted_for_me": {
+        const targetId = payload?.msg_id || payload?.id;
+        const deletedForUser = payload?.deleted_for;
+        if (
+          targetId &&
+          (!deletedForUser || deletedForUser.toLowerCase() === currentUserRef.current.toLowerCase())
+        ) {
+          setMessages((prev) => prev.filter((m) => m.id !== targetId && m.clientMessageId !== targetId));
+          removePendingMessage(targetId).catch(() => {});
+        }
+        break;
+      }
+
+      case "message.deleted_for_everyone": {
+        const targetId = payload?.msg_id || payload?.id;
+        if (targetId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId || m.clientMessageId === targetId
+                ? {
+                    ...m,
+                    isDeletedForEveryone: true,
+                    deletedAt: payload.deletedAt || new Date().toISOString(),
+                    content: "",
+                    image: null,
+                    audio: null,
+                    audio_duration: undefined,
+                    reactions: {},
+                    isEdited: false,
+                    type: "chat",
+                  }
+                : m
+            )
+          );
+          removePendingMessage(targetId).catch(() => {});
+        }
+        break;
+      }
+
       case "chat.cleared": {
         const cSeq = Number(payload?.cleared_before_seq) || 0;
         const cMs = Number(payload?.cleared_at_ms) || 0;
@@ -526,25 +620,23 @@ export default function ChatPage() {
         }
 
         let incoming: ChatMessage[] = (data.messages || []).filter(
-          (m: ChatMessage) => Boolean(m.content?.trim() || m.image || m.audio)
+          (m: ChatMessage) => Boolean(m.isDeletedForEveryone || m.content?.trim() || m.image || m.audio)
         );
+        const incomingIds = new Set(incoming.map((m) => m.id));
         if (incoming.length > 0) {
           incoming = await decryptMessages(incoming);
           incoming.forEach((m) => {
-            if (m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
+            if (!m.isDeletedForEveryone && m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
               sendAck(m.id, "delivered");
             }
           });
-          setMessages((prev) => mergeMessages(prev, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current));
+          setMessages((prev) => {
+            const pruned = prev.filter((m) => m.status === "pending" || incomingIds.has(m.id));
+            return mergeMessages(pruned, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current, user);
+          });
         } else {
           setMessages((prev) =>
-            prev.filter((m) => {
-              const mSeq = Number(m.seq) || 0;
-              const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
-              if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return false;
-              if (mTime > 0 && mTime <= clearedAtMsRef.current) return false;
-              return true;
-            })
+            prev.filter((m) => m.status === "pending" && !clearedAtMsRef.current)
           );
         }
       }
@@ -638,25 +730,23 @@ export default function ChatPage() {
         }
 
         let incoming: ChatMessage[] = (data.messages || []).filter(
-          (m: ChatMessage) => Boolean(m.content?.trim() || m.image || m.audio)
+          (m: ChatMessage) => Boolean(m.isDeletedForEveryone || m.content?.trim() || m.image || m.audio)
         );
+        const incomingIds = new Set(incoming.map((m) => m.id));
         if (incoming.length > 0) {
           incoming = await decryptMessages(incoming);
           incoming.forEach((m) => {
-            if (m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
+            if (!m.isDeletedForEveryone && m.sender.toLowerCase() !== user.toLowerCase() && m.status !== "delivered" && m.status !== "seen") {
               sendAck(m.id, "delivered");
             }
           });
-          setMessages((prev) => mergeMessages(prev, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current));
+          setMessages((prev) => {
+            const pruned = prev.filter((m) => m.status === "pending" || incomingIds.has(m.id));
+            return mergeMessages(pruned, incoming, clearedBeforeSeqRef.current, clearedAtMsRef.current, user);
+          });
         } else {
           setMessages((prev) =>
-            prev.filter((m) => {
-              const mSeq = Number(m.seq) || 0;
-              const mTime = Number(m.time_ms) || getMessageDatetimeMs(m);
-              if (mSeq > 0 && mSeq <= clearedBeforeSeqRef.current) return false;
-              if (mTime > 0 && mTime <= clearedAtMsRef.current) return false;
-              return true;
-            })
+            prev.filter((m) => m.status === "pending" && !clearedAtMsRef.current)
           );
         }
       }
@@ -828,6 +918,63 @@ export default function ChatPage() {
             return;
           }
 
+          if (msg.type === "message_edited") {
+            const targetId = msg.msg_id || msg.id;
+            if (targetId && typeof msg.content === "string") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === targetId || m.clientMessageId === targetId
+                    ? {
+                        ...m,
+                        content: msg.content,
+                        isEdited: true,
+                        updatedAt: msg.updatedAt || new Date().toISOString(),
+                      }
+                    : m
+                )
+              );
+            }
+            return;
+          }
+
+          if (msg.type === "message_deleted_for_me") {
+            const targetId = msg.msg_id || msg.id;
+            if (
+              targetId &&
+              (!msg.deleted_for || msg.deleted_for.toLowerCase() === currentUserRef.current.toLowerCase())
+            ) {
+              setMessages((prev) => prev.filter((m) => m.id !== targetId && m.clientMessageId !== targetId));
+              removePendingMessage(targetId).catch(() => {});
+            }
+            return;
+          }
+
+          if (msg.type === "message_deleted_for_everyone") {
+            const targetId = msg.msg_id || msg.id;
+            if (targetId) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === targetId || m.clientMessageId === targetId
+                    ? {
+                        ...m,
+                        isDeletedForEveryone: true,
+                        deletedAt: msg.deletedAt || new Date().toISOString(),
+                        content: "",
+                        image: null,
+                        audio: null,
+                        audio_duration: undefined,
+                        reactions: {},
+                        isEdited: false,
+                        type: "chat",
+                      }
+                    : m
+                )
+              );
+              removePendingMessage(targetId).catch(() => {});
+            }
+            return;
+          }
+
           if (msg.type === "reaction_update") {
             setMessages((prev) =>
               prev.map((m) => (m.id === msg.msg_id ? { ...m, reactions: msg.reactions } : m))
@@ -846,7 +993,7 @@ export default function ChatPage() {
           // Legacy chat / photo / audio payload fallback
           const chatItem: ChatMessage = msg;
           if (chatItem.id) {
-            if (!chatItem.content?.trim() && !chatItem.image && !chatItem.audio) return;
+            if (!chatItem.isDeletedForEveryone && !chatItem.content?.trim() && !chatItem.image && !chatItem.audio) return;
 
             const mSeq = Number(chatItem.seq) || 0;
             const mTime = Number(chatItem.time_ms) || getMessageDatetimeMs(chatItem);
@@ -1184,18 +1331,122 @@ export default function ChatPage() {
     }
   };
 
-  // Delete Message
-  const handleDeleteMessage = (msgId: string) => {
-    if (!confirm("Delete this message for both of you?")) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "delete_message", msg_id: msgId }));
-    } else {
-      fetch(`${API_BASE}/api/messages/${encodeURIComponent(msgId)}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(sessionToken),
-      });
+  // Edit Message
+  const handleEditMessage = async (
+    msgId: string,
+    newContent: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const trimmed = newContent.trim();
+    if (!trimmed) {
+      return { ok: false, error: "Message cannot be empty" };
     }
-    setMessages((prev) => prev.filter((m) => m.id !== msgId));
+
+    const target = messages.find((m) => m.id === msgId || m.clientMessageId === msgId);
+    if (target?.status === "pending") {
+      const nowIso = new Date().toISOString();
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId || m.clientMessageId === msgId
+            ? { ...m, content: trimmed, isEdited: true, updatedAt: nowIso }
+            : m
+        )
+      );
+      await updatePendingMessageContent(target.clientMessageId || msgId, trimmed);
+      return { ok: true };
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/messages/${encodeURIComponent(msgId)}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(sessionTokenRef.current),
+        },
+        body: JSON.stringify({ content: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data?.detail || "Failed to edit message" };
+      }
+
+      const updated = data?.message;
+      const nowIso = updated?.updatedAt || new Date().toISOString();
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId || m.clientMessageId === msgId
+            ? {
+                ...m,
+                content: updated?.content ?? trimmed,
+                isEdited: true,
+                updatedAt: nowIso,
+              }
+            : m
+        )
+      );
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Network error while editing message" };
+    }
+  };
+
+  // Delete Message Modal Trigger
+  const handleDeleteMessage = (msg: ChatMessage) => {
+    setDeleteTargetMsg(msg);
+  };
+
+  // Execute Delete Message (for_me or for_everyone)
+  const handleConfirmDeleteMessage = async (
+    msgId: string,
+    mode: DeleteMode
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const target = messages.find((m) => m.id === msgId || m.clientMessageId === msgId);
+    if (target?.status === "pending") {
+      await removePendingMessage(target.clientMessageId || msgId);
+      refreshPendingCount();
+      setMessages((prev) => prev.filter((m) => m.id !== msgId && m.clientMessageId !== msgId));
+      return { ok: true };
+    }
+
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/messages/${encodeURIComponent(msgId)}?mode=${encodeURIComponent(mode)}`,
+        {
+          method: "DELETE",
+          headers: getAuthHeaders(sessionTokenRef.current),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data?.detail || "Failed to delete message" };
+      }
+
+      await removePendingMessage(msgId).catch(() => {});
+      if (mode === "for_me") {
+        setMessages((prev) => prev.filter((m) => m.id !== msgId && m.clientMessageId !== msgId));
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId || m.clientMessageId === msgId
+              ? {
+                  ...m,
+                  isDeletedForEveryone: true,
+                  deletedAt: new Date().toISOString(),
+                  content: "",
+                  image: null,
+                  audio: null,
+                  audio_duration: undefined,
+                  reactions: {},
+                  isEdited: false,
+                  type: "chat",
+                }
+              : m
+          )
+        );
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Network error while deleting message" };
+    }
   };
 
   // Clear Chat Modal Trigger
@@ -1334,6 +1585,7 @@ export default function ChatPage() {
                 partnerName={partnerDisplayName}
                 onToggleReaction={handleToggleReaction}
                 onDeleteMessage={handleDeleteMessage}
+                onEditMessage={handleEditMessage}
                 onOpenPhoto={(src, sender, time) => setActivePhoto({ src, sender, time })}
                 onReplyMessage={(msg) => setReplyTarget(msg)}
               />
@@ -1388,6 +1640,13 @@ export default function ChatPage() {
         isOpen={clearConfirmOpen}
         onClose={() => setClearConfirmOpen(false)}
         onConfirm={handleExecuteClear}
+      />
+
+      {/* Delete Single Message Modal (Delete for me / Delete for everyone) */}
+      <DeleteMessageModal
+        message={deleteTargetMsg}
+        onClose={() => setDeleteTargetMsg(null)}
+        onConfirmDelete={handleConfirmDeleteMessage}
       />
 
       {/* Live Audio & Video Call Overlay */}
