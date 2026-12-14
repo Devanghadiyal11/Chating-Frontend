@@ -240,6 +240,7 @@ export default function ChatPage() {
   const wsRef = useRef<WebSocket | null>(null);
   const maxEventSeqRef = useRef<number>(0);
   const hasLoadedInitialHistoryRef = useRef<boolean>(false);
+  const historyLoadingRef = useRef<boolean>(false);
   const lastActivityPatternFetchRef = useRef<number>(0);
   const processedEventIdsRef = useRef<Set<string>>(new Set());
   const connectTimeRef = useRef<number>(0);
@@ -684,14 +685,15 @@ export default function ChatPage() {
     } catch {}
   }, [calcDays, applyThemeStyle, updateClearBoundary]);
 
-  // Persistent Chat: Initial fetch of full chat history on join / rejoin
+  // Persistent Chat: Initial fetch of chat history on join / rejoin
   const loadHistory = useCallback(async () => {
     const user = currentUserRef.current;
     const token = sessionTokenRef.current;
-    if (!user) return;
+    if (!user || historyLoadingRef.current) return;
+    historyLoadingRef.current = true;
 
     try {
-      const url = `${API_BASE}/api/messages?username=${encodeURIComponent(user)}`;
+      const url = `${API_BASE}/api/messages?username=${encodeURIComponent(user)}&limit=500`;
       const res = await fetch(url, { headers: getAuthHeaders(token) });
       if (res.ok) {
         hasLoadedInitialHistoryRef.current = true;
@@ -731,7 +733,9 @@ export default function ChatPage() {
           );
         }
       }
-    } catch {}
+    } catch {} finally {
+      historyLoadingRef.current = false;
+    }
   }, [sendAck, updateClearBoundary]);
 
   const loadSettings = syncSettings;
@@ -804,20 +808,18 @@ export default function ChatPage() {
         if (isCleanedUp) return;
         connectTimeRef.current = Date.now();
         setConnectionStatus("connected");
-        fetch(`${API_BASE}/api/purge_dummies`).catch(() => {});
         flushQueue();
         if (!hasLoadedInitialHistoryRef.current) {
           loadHistory();
         } else {
           syncMissedEvents();
         }
-        loadSettings();
 
         heartbeat = setInterval(() => {
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "ping" }));
           }
-        }, 15000);
+        }, 30000);
       };
 
       ws.onmessage = (e) => {
@@ -1041,17 +1043,15 @@ export default function ChatPage() {
     syncPresence();
 
     // Fallback Presence Sync: WebSocket pushes partner_online/offline/users_update in real time;
-    // poll HTTP only every 30s when WS is disconnected (or every 60s as a lightweight fallback)
-    let presenceTick = 0;
+    // only poll HTTP when WebSocket is disconnected
     const presenceInterval = setInterval(() => {
-      presenceTick++;
       const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
-      if (!wsOpen || presenceTick % 2 === 0) {
+      if (!wsOpen) {
         syncPresence();
       }
     }, 30000);
 
-    // Fallback Dispatcher: relies on WebSocket when connected; polls incremental endpoints only when needed
+    // Fallback Dispatcher: relies on WebSocket when connected; polls incremental endpoints only when disconnected
     let tick = 0;
     const staggeredInterval = setInterval(() => {
       const phase = tick % 12;
@@ -1065,15 +1065,8 @@ export default function ChatPage() {
         return;
       }
 
-      // When WebSocket is healthy:
-      // - Heartbeat every 15s (every 3rd 5s tick)
-      // - Incremental event/settings safety-net sync every 60s (phase === 0)
-      if (phase % 3 === 1) {
-        wsRef.current?.send(JSON.stringify({ type: "ping" }));
-      } else if (phase === 0) {
-        syncMessages();
-        syncSettings();
-      } else if (phase === 6) {
+      // When WebSocket is healthy, only flush any locally queued offline messages every 30s
+      if (phase % 6 === 0) {
         flushQueue();
       }
     }, 5000);
