@@ -76,6 +76,7 @@ export function useWebRTC({
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const terminalResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const iceRestartAttemptedRef = useRef<boolean>(false);
+  const prefetchedIceRef = useRef<Promise<RTCIceServer[]> | null>(null);
 
   callStateRef.current = callState;
   callTypeRef.current = callType;
@@ -126,6 +127,7 @@ export function useWebRTC({
       activeCallIdRef.current = null;
       isInitiatorRef.current = false;
       iceRestartAttemptedRef.current = false;
+      prefetchedIceRef.current = null;
 
       setRemoteStream(null);
       setIsIncoming(false);
@@ -176,7 +178,7 @@ export function useWebRTC({
 
   const createPeerConnection = useCallback(
     (iceServers: RTCIceServer[], callId: string) => {
-      const pc = new RTCPeerConnection({ iceServers });
+      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
 
       pc.onicecandidate = (event) => {
         if (event.candidate && activeCallIdRef.current === callId) {
@@ -253,7 +255,27 @@ export function useWebRTC({
             setCallState("RECONNECTING");
             setConnectionLabel("Reconnecting...");
             attemptIceRestart();
-          } else {
+            if (!reconnectTimeoutRef.current) {
+              reconnectTimeoutRef.current = setTimeout(() => {
+                if (activeCallIdRef.current === callId && callStateRef.current === "RECONNECTING") {
+                  setConnectionLabel("Connection failed");
+                  signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_failed" });
+                  transitionToTerminal("FAILED", "Connection failed.", true);
+                }
+              }, 12_000);
+            }
+          } else if (!isInitiatorRef.current && !reconnectTimeoutRef.current) {
+            // Give the initiator a chance to trigger ICE restart before failing
+            setCallState("RECONNECTING");
+            setConnectionLabel("Reconnecting...");
+            reconnectTimeoutRef.current = setTimeout(() => {
+              if (activeCallIdRef.current === callId && callStateRef.current === "RECONNECTING") {
+                setConnectionLabel("Connection failed");
+                signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_failed" });
+                transitionToTerminal("FAILED", "Connection failed.", true);
+              }
+            }, 12_000);
+          } else if (isInitiatorRef.current) {
             setConnectionLabel("Connection failed");
             signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_failed" });
             transitionToTerminal("FAILED", "Connection failed.", true);
@@ -291,6 +313,9 @@ export function useWebRTC({
       setIsIncoming(false);
       setCallState("CALLING");
       setConnectionLabel("Connecting...");
+
+      // Prefetch ICE/TURN servers in parallel with camera/mic permission
+      prefetchedIceRef.current = signaling.fetchIceServers();
 
       try {
         // Request local media strictly on user action
@@ -333,6 +358,7 @@ export function useWebRTC({
 
   // ── 2. Accept Incoming Call ──
   const acceptCall = useCallback(async () => {
+    unlockAudio();
     const callId = activeCallIdRef.current;
     if (!callId || callStateRef.current !== "RINGING" || !isIncoming) return;
 
@@ -341,13 +367,19 @@ export function useWebRTC({
     setCallState("CONNECTING");
     setConnectionLabel("Connecting...");
 
-    try {
-      const stream = await media.requestMedia(callTypeRef.current, "user");
-      if (activeCallIdRef.current !== callId) {
-        media.stopAllTracks();
-        return;
+    connectTimeoutRef.current = setTimeout(() => {
+      if (activeCallIdRef.current === callId && callStateRef.current === "CONNECTING") {
+        setConnectionLabel("Connection failed");
+        signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_timeout" });
+        transitionToTerminal("FAILED", "Connection timed out. Check network.", true);
       }
-      const iceServers = await signaling.fetchIceServers();
+    }, 25_000);
+
+    try {
+      const [stream, iceServers] = await Promise.all([
+        media.requestMedia(callTypeRef.current, "user"),
+        signaling.fetchIceServers(),
+      ]);
       if (activeCallIdRef.current !== callId) {
         media.stopAllTracks();
         return;
@@ -398,7 +430,7 @@ export function useWebRTC({
     if (activeCallIdRef.current) {
       signaling.sendSignal("call_media_state", activeCallIdRef.current, callTypeRef.current, {
         muted: nextMuted,
-        videoOff: media.isVideoOff,
+        videoOff: media.isVideoOffRef.current,
       });
     }
   }, [media, signaling]);
@@ -417,7 +449,7 @@ export function useWebRTC({
     });
     if (callId) {
       signaling.sendSignal("call_media_state", callId, callTypeRef.current, {
-        muted: media.isMuted,
+        muted: media.isMutedRef.current,
         videoOff: nextOff,
       });
     }
@@ -488,8 +520,17 @@ export function useWebRTC({
         setCallState("CONNECTING");
         setConnectionLabel("Connecting...");
 
+        connectTimeoutRef.current = setTimeout(() => {
+          if (activeCallIdRef.current === callId && callStateRef.current === "CONNECTING") {
+            setConnectionLabel("Connection failed");
+            signaling.sendSignal("call_end", callId, callTypeRef.current, { reason: "ice_timeout" });
+            transitionToTerminal("FAILED", "Connection timed out. Check network.", true);
+          }
+        }, 25_000);
+
         try {
-          const iceServers = await signaling.fetchIceServers();
+          const iceServers = await (prefetchedIceRef.current || signaling.fetchIceServers());
+          prefetchedIceRef.current = null;
           if (activeCallIdRef.current !== callId) return;
           const pc = createPeerConnection(iceServers, callId);
           const stream = media.localStreamRef.current;

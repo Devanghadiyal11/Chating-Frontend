@@ -34,6 +34,12 @@ export function MinimizedCall({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const hasRemoteVideo =
+    callType === "video" &&
+    !!remoteStream &&
+    remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === "live") &&
+    !partnerVideoOff;
+
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.srcObject = remoteStream;
@@ -43,13 +49,7 @@ export function MinimizedCall({
       audioRef.current.srcObject = remoteStream;
       audioRef.current.play().catch(() => {});
     }
-  }, [remoteStream]);
-
-  const hasRemoteVideo =
-    callType === "video" &&
-    !!remoteStream &&
-    remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === "live") &&
-    !partnerVideoOff;
+  }, [remoteStream, hasRemoteVideo]);
 
   const initial = (partnerName || "P").charAt(0).toUpperCase();
 

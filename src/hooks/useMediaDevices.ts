@@ -155,7 +155,7 @@ export function useMediaDevices() {
 
         const hasVideo = stream.getVideoTracks().length > 0;
         stream.getAudioTracks().forEach((t) => {
-          t.enabled = false; // Mute microphone by default on video calls
+          t.enabled = true;
         });
         stream.getTracks().forEach((t) => {
           t.onended = () => {
@@ -165,7 +165,7 @@ export function useMediaDevices() {
         });
         localStreamRef.current = stream;
         setLocalStream(stream);
-        setIsMuted(true);
+        setIsMuted(false);
         setIsVideoOff(!hasVideo);
         setFacingMode(facing);
         refreshAudioOutputs();
@@ -240,21 +240,24 @@ export function useMediaDevices() {
 
       const nextFacing = facingMode === "user" ? "environment" : "user";
       try {
+        // Stop existing video tracks before opening the other camera (required on many mobile devices)
+        stream.getVideoTracks().forEach((oldTrack) => {
+          stream.removeTrack(oldTrack);
+          oldTrack.stop();
+        });
+
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
         });
         const newTrack = camStream.getVideoTracks()[0];
         if (!newTrack) return;
 
+        newTrack.enabled = !isVideoOffRef.current;
         const sender = pc.getSenders().find((s) => s.track?.kind === "video");
         if (sender) {
           await sender.replaceTrack(newTrack);
         }
 
-        stream.getVideoTracks().forEach((oldTrack) => {
-          stream.removeTrack(oldTrack);
-          oldTrack.stop();
-        });
         stream.addTrack(newTrack);
         setLocalStream(new MediaStream(stream.getTracks()));
         setFacingMode(nextFacing);
