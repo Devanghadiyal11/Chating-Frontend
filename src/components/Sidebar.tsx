@@ -13,11 +13,9 @@ interface SidebarProps {
   onlineUsers: string[];
   currentTheme: ThemeType;
   disappearingMode: number;
-  photoCount?: number;
   onSelectTheme: (theme: ThemeType) => void;
   onChangeDisappearing: (seconds: number) => void;
   onOpenAnniversary: () => void;
-  onOpenVault?: () => void;
   onClearChat: () => void;
   onLogout: () => void;
 }
@@ -32,11 +30,9 @@ export function Sidebar({
   onlineUsers,
   currentTheme,
   disappearingMode,
-  photoCount = 0,
   onSelectTheme,
   onChangeDisappearing,
   onOpenAnniversary,
-  onOpenVault,
   onClearChat,
   onLogout,
 }: SidebarProps) {
@@ -225,31 +221,6 @@ export function Sidebar({
               <option value="86400">Disappear after 24 hours</option>
             </select>
           </div>
-
-          {/* Memories & Media Vault Navigation */}
-          <button
-            onClick={() => {
-              onClose();
-              onOpenVault?.();
-            }}
-            className="w-full p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border)] text-left hover:border-[var(--accent)] transition-all flex items-center justify-between group active:scale-98"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-[var(--accent-dim)] border border-[var(--accent)] flex items-center justify-center text-sm shadow-sm group-hover:scale-105 transition-transform">
-                📸
-              </div>
-              <div>
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <span>Photo & Media Vault</span>
-                  <span className="text-[10px] text-[var(--accent)]">✨</span>
-                </div>
-                <div className="text-[10px] text-[var(--text-sub)]">
-                  {photoCount} {photoCount === 1 ? "moment" : "moments"} saved
-                </div>
-              </div>
-            </div>
-            <span className="text-xs text-[var(--text-sub)] group-hover:translate-x-0.5 transition-transform">→</span>
-          </button>
 
           {/* Copy Direct Link */}
           <button
