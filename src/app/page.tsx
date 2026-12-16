@@ -1527,9 +1527,11 @@ export default function ChatPage() {
         onlineUsers={onlineUsers}
         currentTheme={currentTheme}
         disappearingMode={disappearingMode}
+        photoCount={0}
         onSelectTheme={handleSelectTheme}
         onChangeDisappearing={handleChangeDisappearing}
         onOpenAnniversary={() => setAnniversaryModalOpen(true)}
+        onOpenVault={() => setVaultOpen(true)}
         onClearChat={handleClearChat}
         onLogout={handleLogout}
       />
